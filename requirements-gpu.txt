@@ -1,0 +1,5 @@
+# Optional NVIDIA CUDA GPU acceleration for BloxBar AI Gameplay Agent
+# Install with:
+#   .venv\Scripts\pip.exe install -r requirements-gpu.txt
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch

@@ -17,12 +17,16 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..ai_agent import GameplayAIAgent
+from ..ai_recorder import GameplayRecorder
 from ..code_finder import CodeFinder
 from ..config import ConfigStore
 from ..keybind_engine import KeybindEngine
 from ..macro_engine import AntiAfkEngine, AutoClicker, MacroEngine
+from .. import process_lifecycle
 from ..roblox_watcher import RobloxGameInfo, RobloxLogWatcher
 from .. import win32_input
+from .ai_tab import AIAgentTab
 from .codes_tab import CodesTab
 from .keybinds_tab import KeybindsTab
 from .macros_tab import MacrosTab
@@ -54,15 +58,18 @@ class BloxBarOverlay(QWidget):
     _sig_antiafk_state = Signal(bool)
     _sig_macro_state = Signal(str)
 
-    COLLAPSED_WIDTH = 440
+    COLLAPSED_WIDTH = 468
     COLLAPSED_HEIGHT = 38
-    EXPANDED_WIDTH = 490
-    EXPANDED_HEIGHT = 460
+    EXPANDED_WIDTH = 520
+    EXPANDED_HEIGHT = 480
 
-    def __init__(self) -> None:
+    def __init__(self, auto_launched: bool = False) -> None:
         super().__init__()
         self.store = ConfigStore()
         self.code_finder = CodeFinder()
+        self._auto_launched = auto_launched
+        self._roblox_seen_running = auto_launched or process_lifecycle.is_roblox_running()
+        self._roblox_absent_ticks = 0
         self._expanded = False
         self._drag_pos: QPoint | None = None
         self._user_dragged = False
@@ -102,6 +109,14 @@ class BloxBarOverlay(QWidget):
         self.watcher = RobloxLogWatcher(
             on_game_joined=lambda info: self._sig_game_joined.emit(info)
         )
+        self.ai_recorder = GameplayRecorder(
+            on_progress=lambda frames, elapsed: self.ai_tab.handle_rec_progress(frames, elapsed),
+            on_finished=lambda stem, analysis: self.ai_tab.handle_rec_finished(stem, analysis),
+        )
+        self.ai_agent = GameplayAIAgent(
+            on_status=lambda msg: self.ai_tab.handle_agent_status(msg),
+            on_state_changed=lambda running: self.ai_tab.handle_agent_state(running),
+        )
 
         # Connect thread-safe signals
         self._sig_game_joined.connect(self._handle_game_joined)
@@ -127,6 +142,16 @@ class BloxBarOverlay(QWidget):
         self._dock_timer.timeout.connect(self._sync_dock_position)
         self._dock_timer.start()
         self._sync_dock_position(force_default=True)
+
+        # Auto-close timer when Roblox exits (survives short game teleports with 6s grace)
+        self._lifecycle_timer = QTimer(self)
+        self._lifecycle_timer.setInterval(2000)
+        self._lifecycle_timer.timeout.connect(self._check_roblox_lifecycle)
+        self._lifecycle_timer.start()
+
+        # Keep background watcher alive if auto-launch is enabled
+        if self.store.settings.auto_launch_with_roblox:
+            process_lifecycle.start_watcher_daemon()
 
     def _setup_window(self) -> None:
         self.setWindowTitle("BloxBar")
@@ -196,6 +221,12 @@ class BloxBarOverlay(QWidget):
         self.quick_macro_btn.clicked.connect(lambda: self.open_tab(1))
         bar_lay.addWidget(self.quick_macro_btn)
 
+        self.quick_ai_btn = QPushButton("🤖")
+        self.quick_ai_btn.setObjectName("IconBtn")
+        self.quick_ai_btn.setToolTip("Open AI Gameplay Agent tab")
+        self.quick_ai_btn.clicked.connect(lambda: self.open_tab(3))
+        bar_lay.addWidget(self.quick_ai_btn)
+
         self.expand_btn = QPushButton("▾")
         self.expand_btn.setObjectName("IconBtn")
         self.expand_btn.setToolTip("Expand / Collapse menu (F9)")
@@ -220,17 +251,20 @@ class BloxBarOverlay(QWidget):
         self.codes_tab = CodesTab(self.store, self.code_finder)
         self.macros_tab = MacrosTab(self.store, self.macro_engine)
         self.keybinds_tab = KeybindsTab(self.store, self.keybind_engine)
+        self.ai_tab = AIAgentTab(self.store, self.ai_recorder, self.ai_agent)
         self.tools_tab = ToolsTab(
             self.store, self.autoclicker, self.antiafk, self.keybind_engine
         )
 
         self.codes_tab.codes_count_changed.connect(self._update_codes_badge)
         self.macros_tab.macros_updated.connect(self.keybinds_tab.refresh_macros_dropdown)
+        self.ai_tab.ai_activity_changed.connect(self._handle_ai_activity)
         self.tools_tab.settings_changed.connect(self._apply_settings)
 
         self.tabs.addTab(self.codes_tab, "🎁 Codes")
         self.tabs.addTab(self.macros_tab, "🎬 Macros")
         self.tabs.addTab(self.keybinds_tab, "⌨ Keybinds")
+        self.tabs.addTab(self.ai_tab, "🤖 AI")
         self.tabs.addTab(self.tools_tab, "⚙ Tools")
 
         drawer_lay.addWidget(self.tabs)
@@ -332,6 +366,35 @@ class BloxBarOverlay(QWidget):
         self.game_badge.setToolTip(f"{info.name} (Place {info.place_id})")
         self.codes_pill_btn.setText("Searching…")
         self.codes_tab.set_game(info, auto_search=self.store.settings.auto_search_codes)
+        self.ai_tab.set_current_game_name(info.name)
+
+    def _handle_ai_activity(self, state: str) -> None:
+        if state == "watching":
+            self.quick_ai_btn.setText("👁")
+            self._set_btn_active(self.quick_ai_btn, True)
+        elif state == "running":
+            self.quick_ai_btn.setText("AI▶")
+            self._set_btn_active(self.quick_ai_btn, True)
+        elif state == "training":
+            self.quick_ai_btn.setText("⚡AI")
+            self._set_btn_active(self.quick_ai_btn, True)
+        else:
+            self.quick_ai_btn.setText("🤖")
+            self._set_btn_active(self.quick_ai_btn, False)
+
+    def _check_roblox_lifecycle(self) -> None:
+        running = process_lifecycle.is_roblox_running()
+        if running:
+            self._roblox_seen_running = True
+            self._roblox_absent_ticks = 0
+            return
+        if self._roblox_seen_running and (
+            self.store.settings.auto_close_with_roblox or self._auto_launched
+        ):
+            self._roblox_absent_ticks += 1
+            # 3 ticks * 2s = 6s grace period so Roblox server hops don't close BloxBar
+            if self._roblox_absent_ticks >= 3:
+                self.shutdown_and_quit()
 
     def _update_codes_badge(self, count: int) -> None:
         self.codes_pill_btn.setText(f"{count} Codes" if count else "No Codes")
@@ -374,6 +437,10 @@ class BloxBarOverlay(QWidget):
             self.macro_engine.stop_recording()
         self.macro_engine.stop_playback()
         self.autoclicker.stop()
+        if self.ai_recorder.is_recording:
+            self.ai_recorder.stop()
+        if self.ai_agent.is_running:
+            self.ai_agent.stop()
 
     # Dragging the top pill bar to reposition freely
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
@@ -410,6 +477,7 @@ class BloxBarOverlay(QWidget):
 
     def shutdown_and_quit(self) -> None:
         self._dock_timer.stop()
+        self._lifecycle_timer.stop()
         self.emergency_stop_all()
         self.antiafk.stop()
         self.keybind_engine.stop()

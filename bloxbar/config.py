@@ -59,6 +59,17 @@ class AppSettings:
     autotype_delay_ms: int = 35
     overlay_x: int | None = None
     overlay_y: int | None = None
+    # Roblox auto-lifecycle
+    auto_launch_with_roblox: bool = False
+    auto_close_with_roblox: bool = True
+    # Optional GPU AI Gameplay Agent
+    ai_gpu_enabled: bool = False
+    ai_backend: str = "auto"  # "auto", "pytorch_cuda", "ollama_vlm", "cpu_imitation"
+    ai_ollama_model: str = ""
+    ai_capture_fps: int = 4
+    ai_action_threshold: float = 0.45
+    ai_roblox_only: bool = True
+    ai_goal_prompt: str = ""
 
 
 class ConfigStore:

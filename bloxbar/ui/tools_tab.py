@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
 from ..config import ConfigStore
 from ..keybind_engine import KeybindEngine
 from ..macro_engine import AntiAfkEngine, AutoClicker
+from .. import process_lifecycle
 from .keybinds_tab import format_key_label
 
 
@@ -180,6 +181,18 @@ class ToolsTab(QWidget):
         self.dock_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.dock_chk)
 
+        self.autolaunch_chk = QCheckBox("Auto-launch BloxBar whenever Roblox starts")
+        self.autolaunch_chk.setChecked(
+            s.auto_launch_with_roblox or process_lifecycle.get_autolaunch_registered()
+        )
+        self.autolaunch_chk.toggled.connect(self._on_autolaunch_toggled)
+        ov_lay.addWidget(self.autolaunch_chk)
+
+        self.autoclose_chk = QCheckBox("Auto-close BloxBar when Roblox closes")
+        self.autoclose_chk.setChecked(s.auto_close_with_roblox)
+        self.autoclose_chk.toggled.connect(self._on_overlay_opts_changed)
+        ov_lay.addWidget(self.autoclose_chk)
+
         self.autosearch_chk = QCheckBox("Auto-search codes when joining a game")
         self.autosearch_chk.setChecked(s.auto_search_codes)
         self.autosearch_chk.toggled.connect(self._on_overlay_opts_changed)
@@ -245,9 +258,21 @@ class ToolsTab(QWidget):
         self.antiafk.roblox_only = s.antiafk_roblox_only
         self.store.save()
 
+    def _on_autolaunch_toggled(self, checked: bool) -> None:
+        ok = process_lifecycle.set_autolaunch_enabled(checked)
+        if not ok:
+            self.autolaunch_chk.blockSignals(True)
+            self.autolaunch_chk.setChecked(not checked)
+            self.autolaunch_chk.blockSignals(False)
+            return
+        self.store.settings.auto_launch_with_roblox = checked
+        self.store.save()
+        self.settings_changed.emit()
+
     def _on_overlay_opts_changed(self) -> None:
         s = self.store.settings
         s.dock_to_roblox = self.dock_chk.isChecked()
+        s.auto_close_with_roblox = self.autoclose_chk.isChecked()
         s.auto_search_codes = self.autosearch_chk.isChecked()
         s.autotype_press_enter = self.enter_chk.isChecked()
         s.opacity = round(self.op_slider.value() / 100.0, 2)

@@ -26,6 +26,15 @@
 - **Built-in Auto-Clicker & Anti-AFK (`⚙ Tools`)**
   - Configurable **Auto-Clicker** (`1–40 CPS`, Left/Right button, custom hotkey, Roblox-only guard).
   - **Anti-AFK** pulse (`Space Jump` or `W/S Micro Nudge` at custom intervals) to prevent Roblox's 20-minute idle kick.
+- **Auto-Launch & Auto-Close with Roblox (`⚙ Tools`)**
+  - Optional zero-CPU background watcher (`bloxbar/roblox_launcher_daemon.py`) that automatically launches BloxBar whenever Roblox Player starts.
+  - Auto-close automatically exits BloxBar cleanly after a 6-second grace period (surviving server hops) once Roblox closes.
+- **Optional GPU AI Gameplay Analyzer & Imitation Agent (`🤖 AI`)**
+  - **Strict opt-in GPU toggle** (`Allow GPU Usage`): off by default until you turn it on.
+  - **Watch & Analyze (`👁 Watch Me Play`)**: captures Roblox gameplay frames alongside your keyboard/mouse interactions, measures which key presses produce visual/HUD changes and rewards, and summarizes the learned method.
+  - **GPU Neural Policy (PyTorch CUDA)**: trains an outcome-weighted 6-channel CNN (`RGB + motion delta`) directly on your NVIDIA GPU to predict keys, click coordinates, and goal progress — with automatic stuck-screen recovery nudges.
+  - **Local Ollama Vision Goal-Seeker**: optionally uses a local GPU vision model (e.g. `qwen2.5vl`, `llama3.2-vision`, `llava`) to explain your gameplay loop and plan goal-directed actions.
+  - **Zero-GPU Fallback**: works out of the box with fast CPU Visual Imitation even without PyTorch installed.
 
 ---
 
@@ -46,6 +55,9 @@ All hotkeys can be rebound inside the **⚙ Tools** tab.
 ### Option 1 — One-Click Launcher
 Double-click **`run.bat`**. On the first run it automatically creates `.venv`, installs dependencies, and launches BloxBar without a console window.
 
+### Optional GPU Setup (NVIDIA CUDA)
+To enable fast GPU neural training & inference for the **🤖 AI** tab on NVIDIA GPUs, double-click **`install_gpu.bat`** (installs `torch` with CUDA 12.8). You can also optionally pull a local Ollama vision model such as `ollama pull qwen2.5vl:7b` for VLM gameplay explanations and goal planning.
+
 ### Option 2 — Manual Terminal Setup
 ```powershell
 python -m venv .venv
@@ -65,21 +77,28 @@ python -m venv .venv
 ```text
 ├── main.py                    # Application entry point
 ├── run.bat                    # One-click Windows launcher
-├── requirements.txt           # Python dependencies
+├── install_gpu.bat            # Optional PyTorch CUDA GPU installer
+├── requirements.txt           # Core Python dependencies
+├── requirements-gpu.txt       # Optional NVIDIA CUDA PyTorch dependency
 ├── bloxbar/
 │   ├── config.py              # Persistent JSON storage for settings, macros, binds, used codes
 │   ├── win32_input.py         # Native Win32 SendInput (hardware scan codes + Unicode) & window tracking
+│   ├── process_lifecycle.py   # Single-instance mutex, Roblox process detector, HKCU Startup registration
+│   ├── roblox_launcher_daemon.py # Ultra-lightweight background watcher that launches BloxBar with Roblox
 │   ├── roblox_watcher.py      # Real-time Roblox log watcher & Games API resolver
 │   ├── code_finder.py         # Multi-source active code finder & HTML parser
 │   ├── macro_engine.py        # Macro recorder/looper, Auto-Clicker, and Anti-AFK engine
 │   ├── keybind_engine.py      # Global hotkey & key remapping engine with loop protection
+│   ├── ai_recorder.py         # Synchronized Roblox frame+input recorder & visual outcome analyzer
+│   ├── ai_agent.py            # Optional GPU PyTorch CUDA policy + Ollama VLM + CPU visual imitation agent
 │   └── ui/
 │       ├── overlay_window.py  # Frameless always-on-top expandable pill & drawer
 │       ├── codes_tab.py       # Game code search, Copy, Auto-Type, and redeemed tracker
 │       ├── macros_tab.py      # Macro recording, speed/loop config, and playback UI
 │       ├── keybinds_tab.py    # Key capture and bind management UI
-│       ├── tools_tab.py       # Auto-Clicker, Anti-AFK, docking, opacity, and hotkey settings
+│       ├── ai_tab.py          # Optional GPU AI observer, analyzer, trainer, and runner UI
+│       ├── tools_tab.py       # Auto-Clicker, Anti-AFK, auto-launch/close, docking, and hotkey settings
 │       └── theme.py           # Dark glassmorphic Qt stylesheet
 └── tests/
-    └── test_core.py           # Unit tests for log parsing, code extraction, and config persistence
+    └── test_core.py           # Unit tests for log parsing, code extraction, lifecycle, and AI analysis
 ```

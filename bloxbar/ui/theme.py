@@ -318,4 +318,15 @@ QSlider::handle:horizontal {
     margin: -5px 0;
     border-radius: 7px;
 }
+
+QProgressBar {
+    background-color: #131926;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 4px;
+}
+
+QProgressBar::chunk {
+    background-color: #38BDF8;
+    border-radius: 3px;
+}
 """

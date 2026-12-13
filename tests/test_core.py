@@ -106,5 +106,72 @@ class TestWin32InputStruct(unittest.TestCase):
         self.assertEqual(ctypes.sizeof(win32_input.INPUT), expected)
 
 
+class TestProcessLifecycleAndAI(unittest.TestCase):
+    def test_single_instance_mutex(self) -> None:
+        from bloxbar.process_lifecycle import SingleInstanceGuard, is_mutex_active
+
+        name = "Local\\BloxBarUnitTestMutex_9981"
+        g1 = SingleInstanceGuard(name)
+        g2 = SingleInstanceGuard(name)
+        try:
+            self.assertTrue(g1.acquire())
+            self.assertTrue(is_mutex_active(name))
+            self.assertFalse(g2.acquire())
+            self.assertTrue(g2.already_running)
+        finally:
+            g2.release()
+            g1.release()
+
+    def test_is_roblox_running_returns_bool(self) -> None:
+        from bloxbar.process_lifecycle import is_roblox_running
+
+        self.assertIsInstance(is_roblox_running(), bool)
+
+    def test_ai_outcome_analysis_and_numpy_policy(self) -> None:
+        import numpy as np
+        from bloxbar import ai_recorder
+        from bloxbar.ai_agent import NumpyVisualPolicy
+
+        # Build synthetic 12-frame gameplay demo where pressing 'e' triggers a strong HUD popup
+        n = 12
+        frames = np.full((n, ai_recorder.FRAME_H, ai_recorder.FRAME_W, 3), 40, dtype=np.uint8)
+        actions = np.zeros((n, ai_recorder.NUM_ACTIONS), dtype=np.float32)
+        clicks = np.full((n, 2), 0.5, dtype=np.float32)
+        has_click = np.zeros((n,), dtype=np.uint8)
+
+        e_idx = ai_recorder.ACTION_INDEX["e"]
+        w_idx = ai_recorder.ACTION_INDEX["w"]
+        actions[2, e_idx] = 1.0
+        actions[7, e_idx] = 1.0
+        actions[:, w_idx] = 1.0
+        # Bright HUD banner flash right after pressing E
+        frames[3, :14, :, :] = 230
+        frames[8, :14, :, :] = 230
+
+        analysis, weights, goal_targets = ai_recorder.analyze_demonstration(
+            "TestDemo", "TestGame", frames, actions, fps=4.0
+        )
+        self.assertEqual(analysis.frame_count, n)
+        self.assertTrue(any(s.action == "e" for s in analysis.top_actions))
+        self.assertEqual(len(weights), n)
+        self.assertEqual(len(goal_targets), n)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_dir = ai_recorder.AI_DEMOS_DIR
+            ai_recorder.AI_DEMOS_DIR = Path(tmp)
+            try:
+                saved = ai_recorder.save_demonstration(
+                    "TestDemo", frames, actions, clicks, has_click, weights, goal_targets, analysis
+                )
+                pol = NumpyVisualPolicy(saved.stem)
+                probs, xy, val = pol.predict(frames[2], frames[1])
+                self.assertEqual(len(probs), ai_recorder.NUM_ACTIONS)
+                self.assertGreater(probs[w_idx], 0.5)
+                self.assertEqual(len(xy), 2)
+                self.assertGreaterEqual(val, 0.0)
+            finally:
+                ai_recorder.AI_DEMOS_DIR = old_dir
+
+
 if __name__ == "__main__":
     unittest.main()

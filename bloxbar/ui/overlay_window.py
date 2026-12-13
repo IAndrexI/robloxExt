@@ -1,0 +1,418 @@
+"""Main frameless always-on-top expandable menu anchored to the top of Roblox."""
+
+from __future__ import annotations
+
+from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtWidgets import (
+    QApplication,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSystemTrayIcon,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..code_finder import CodeFinder
+from ..config import ConfigStore
+from ..keybind_engine import KeybindEngine
+from ..macro_engine import AntiAfkEngine, AutoClicker, MacroEngine
+from ..roblox_watcher import RobloxGameInfo, RobloxLogWatcher
+from .. import win32_input
+from .codes_tab import CodesTab
+from .keybinds_tab import KeybindsTab
+from .macros_tab import MacrosTab
+from .theme import DARK_STYLESHEET
+from .tools_tab import ToolsTab
+
+
+def _make_tray_icon() -> QIcon:
+    pix = QPixmap(32, 32)
+    pix.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pix)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    p.setBrush(QColor("#2563EB"))
+    p.setPen(Qt.PenStyle.NoPen)
+    p.drawRoundedRect(2, 2, 28, 28, 8, 8)
+    p.setBrush(QColor("#38BDF8"))
+    p.drawRoundedRect(8, 10, 16, 12, 4, 4)
+    p.end()
+    return QIcon(pix)
+
+
+class BloxBarOverlay(QWidget):
+    """Small expandable top-bar menu docked over the Roblox Player window."""
+
+    _sig_game_joined = Signal(object)
+    _sig_toggle_overlay = Signal()
+    _sig_emergency_stop = Signal()
+    _sig_autoclick_state = Signal(bool)
+    _sig_antiafk_state = Signal(bool)
+    _sig_macro_state = Signal(str)
+
+    COLLAPSED_WIDTH = 440
+    COLLAPSED_HEIGHT = 38
+    EXPANDED_WIDTH = 490
+    EXPANDED_HEIGHT = 460
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.store = ConfigStore()
+        self.code_finder = CodeFinder()
+        self._expanded = False
+        self._drag_pos: QPoint | None = None
+        self._user_dragged = False
+
+        # Engines
+        self.macro_engine = MacroEngine(
+            on_state_changed=lambda st: self._sig_macro_state.emit(st),
+            on_record_count=lambda n: self.macros_tab.on_record_count(n),
+            ignore_keys=lambda: {
+                self.store.settings.emergency_stop_key.lower(),
+                self.store.settings.toggle_menu_key.lower(),
+            },
+        )
+        self.autoclicker = AutoClicker(
+            on_state_changed=lambda active: self._sig_autoclick_state.emit(active)
+        )
+        self.autoclicker.cps = self.store.settings.autoclick_cps
+        self.autoclicker.button = self.store.settings.autoclick_button
+        self.autoclicker.roblox_only = self.store.settings.autoclick_roblox_only
+
+        self.antiafk = AntiAfkEngine(
+            on_state_changed=lambda active: self._sig_antiafk_state.emit(active)
+        )
+        self.antiafk.interval_sec = self.store.settings.antiafk_interval_sec
+        self.antiafk.action = self.store.settings.antiafk_action
+        self.antiafk.roblox_only = self.store.settings.antiafk_roblox_only
+
+        self.keybind_engine = KeybindEngine(
+            store=self.store,
+            on_emergency_stop=lambda: self._sig_emergency_stop.emit(),
+            on_toggle_overlay=lambda: self._sig_toggle_overlay.emit(),
+            on_toggle_autoclicker=lambda: self.autoclicker.toggle(),
+            on_toggle_antiafk=lambda: self.antiafk.toggle(),
+            on_run_macro=self._toggle_macro_by_name,
+        )
+
+        self.watcher = RobloxLogWatcher(
+            on_game_joined=lambda info: self._sig_game_joined.emit(info)
+        )
+
+        # Connect thread-safe signals
+        self._sig_game_joined.connect(self._handle_game_joined)
+        self._sig_toggle_overlay.connect(self.toggle_expanded)
+        self._sig_emergency_stop.connect(self.emergency_stop_all)
+        self._sig_autoclick_state.connect(self._handle_autoclick_state)
+        self._sig_antiafk_state.connect(self._handle_antiafk_state)
+        self._sig_macro_state.connect(self._handle_macro_state)
+
+        self._setup_window()
+        self._build_ui()
+        self._setup_tray()
+
+        # Start services
+        self.keybind_engine.start()
+        self.watcher.start()
+        if self.store.settings.antiafk_enabled:
+            self.antiafk.start()
+
+        # Track Roblox window position smoothly to stay pinned on top of its tab/bar
+        self._dock_timer = QTimer(self)
+        self._dock_timer.setInterval(250)
+        self._dock_timer.timeout.connect(self._sync_dock_position)
+        self._dock_timer.start()
+        self._sync_dock_position(force_default=True)
+
+    def _setup_window(self) -> None:
+        self.setWindowTitle("BloxBar")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setWindowOpacity(self.store.settings.opacity)
+        self.setStyleSheet(DARK_STYLESHEET)
+
+    def _build_ui(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+
+        self.root_frame = QFrame()
+        self.root_frame.setObjectName("RootFrame")
+        root_lay = QVBoxLayout(self.root_frame)
+        root_lay.setContentsMargins(0, 0, 0, 0)
+        root_lay.setSpacing(0)
+
+        # --- Compact Top Pill Bar (always visible) ---
+        self.top_bar = QFrame()
+        self.top_bar.setObjectName("TopPillBar")
+        self.top_bar.setFixedHeight(self.COLLAPSED_HEIGHT)
+        self.top_bar.setProperty("collapsed", True)
+
+        bar_lay = QHBoxLayout(self.top_bar)
+        bar_lay.setContentsMargins(10, 4, 8, 4)
+        bar_lay.setSpacing(6)
+
+        self.brand_lbl = QLabel("◆ BloxBar")
+        self.brand_lbl.setObjectName("BrandLabel")
+        self.brand_lbl.setCursor(Qt.CursorShape.OpenHandCursor)
+        bar_lay.addWidget(self.brand_lbl)
+
+        self.game_badge = QLabel("Waiting for Roblox...")
+        self.game_badge.setObjectName("GameBadge")
+        self.game_badge.setMaximumWidth(155)
+        bar_lay.addWidget(self.game_badge)
+
+        self.codes_pill_btn = QPushButton("Codes")
+        self.codes_pill_btn.setObjectName("CodesPillBtn")
+        self.codes_pill_btn.setFixedHeight(24)
+        self.codes_pill_btn.setToolTip("Open Codes tab")
+        self.codes_pill_btn.clicked.connect(lambda: self.open_tab(0))
+        bar_lay.addWidget(self.codes_pill_btn)
+
+        bar_lay.addStretch(1)
+
+        self.quick_ac_btn = QPushButton("⚡")
+        self.quick_ac_btn.setObjectName("IconBtn")
+        self.quick_ac_btn.setToolTip("Toggle Auto-Clicker (F6)")
+        self.quick_ac_btn.clicked.connect(lambda: self.autoclicker.toggle())
+        bar_lay.addWidget(self.quick_ac_btn)
+
+        self.quick_afk_btn = QPushButton("🌙")
+        self.quick_afk_btn.setObjectName("IconBtn")
+        self.quick_afk_btn.setToolTip("Toggle Anti-AFK")
+        self.quick_afk_btn.clicked.connect(lambda: self.antiafk.toggle())
+        bar_lay.addWidget(self.quick_afk_btn)
+
+        self.quick_macro_btn = QPushButton("●")
+        self.quick_macro_btn.setObjectName("IconBtn")
+        self.quick_macro_btn.setToolTip("Open Macros tab")
+        self.quick_macro_btn.clicked.connect(lambda: self.open_tab(1))
+        bar_lay.addWidget(self.quick_macro_btn)
+
+        self.expand_btn = QPushButton("▾")
+        self.expand_btn.setObjectName("IconBtn")
+        self.expand_btn.setToolTip("Expand / Collapse menu (F9)")
+        self.expand_btn.clicked.connect(self.toggle_expanded)
+        bar_lay.addWidget(self.expand_btn)
+
+        self.close_btn = QPushButton("×")
+        self.close_btn.setObjectName("CloseBtn")
+        self.close_btn.setToolTip("Hide to system tray (right-click tray icon to quit)")
+        self.close_btn.clicked.connect(self.hide)
+        bar_lay.addWidget(self.close_btn)
+
+        root_lay.addWidget(self.top_bar)
+
+        # --- Expandable Drawer ---
+        self.drawer = QWidget()
+        drawer_lay = QVBoxLayout(self.drawer)
+        drawer_lay.setContentsMargins(4, 2, 4, 4)
+        drawer_lay.setSpacing(0)
+
+        self.tabs = QTabWidget()
+        self.codes_tab = CodesTab(self.store, self.code_finder)
+        self.macros_tab = MacrosTab(self.store, self.macro_engine)
+        self.keybinds_tab = KeybindsTab(self.store, self.keybind_engine)
+        self.tools_tab = ToolsTab(
+            self.store, self.autoclicker, self.antiafk, self.keybind_engine
+        )
+
+        self.codes_tab.codes_count_changed.connect(self._update_codes_badge)
+        self.macros_tab.macros_updated.connect(self.keybinds_tab.refresh_macros_dropdown)
+        self.tools_tab.settings_changed.connect(self._apply_settings)
+
+        self.tabs.addTab(self.codes_tab, "🎁 Codes")
+        self.tabs.addTab(self.macros_tab, "🎬 Macros")
+        self.tabs.addTab(self.keybinds_tab, "⌨ Keybinds")
+        self.tabs.addTab(self.tools_tab, "⚙ Tools")
+
+        drawer_lay.addWidget(self.tabs)
+        self.drawer.hide()
+        root_lay.addWidget(self.drawer, 1)
+
+        outer.addWidget(self.root_frame)
+        self.setFixedSize(self.COLLAPSED_WIDTH, self.COLLAPSED_HEIGHT)
+
+    def _setup_tray(self) -> None:
+        self.tray = QSystemTrayIcon(_make_tray_icon(), self)
+        self.tray.setToolTip("BloxBar — Roblox Codes, Macros & Keybinds")
+        menu = QMenu()
+        show_act = QAction("Show / Toggle Bar", self)
+        show_act.triggered.connect(self._tray_show)
+        menu.addAction(show_act)
+
+        stop_act = QAction("Emergency Stop All (F8)", self)
+        stop_act.triggered.connect(self.emergency_stop_all)
+        menu.addAction(stop_act)
+
+        menu.addSeparator()
+        quit_act = QAction("Quit BloxBar", self)
+        quit_act.triggered.connect(self.shutdown_and_quit)
+        menu.addAction(quit_act)
+
+        self.tray.setContextMenu(menu)
+        self.tray.activated.connect(
+            lambda reason: self._tray_show()
+            if reason == QSystemTrayIcon.ActivationReason.Trigger
+            else None
+        )
+        self.tray.show()
+
+    def _tray_show(self) -> None:
+        self.show()
+        self.raise_()
+
+    def open_tab(self, index: int) -> None:
+        self.tabs.setCurrentIndex(index)
+        if not self._expanded:
+            self.set_expanded(True)
+
+    def toggle_expanded(self) -> None:
+        if not self.isVisible():
+            self.show()
+            self.raise_()
+            return
+        self.set_expanded(not self._expanded)
+
+    def set_expanded(self, expanded: bool) -> None:
+        self._expanded = expanded
+        self.top_bar.setProperty("collapsed", not expanded)
+        self.top_bar.style().unpolish(self.top_bar)
+        self.top_bar.style().polish(self.top_bar)
+
+        if expanded:
+            self.drawer.show()
+            self.expand_btn.setText("▴")
+            self.setFixedSize(self.EXPANDED_WIDTH, self.EXPANDED_HEIGHT)
+        else:
+            self.drawer.hide()
+            self.expand_btn.setText("▾")
+            self.setFixedSize(self.COLLAPSED_WIDTH, self.COLLAPSED_HEIGHT)
+        self._sync_dock_position()
+
+    def _sync_dock_position(self, force_default: bool = False) -> None:
+        if self._drag_pos is not None:
+            return
+        if self.store.settings.dock_to_roblox and not self._user_dragged:
+            win = win32_input.find_roblox_window()
+            if win:
+                # Center neatly right along the top edge of the Roblox window
+                x = win.left + max(0, (win.width - self.width()) // 2)
+                y = max(0, win.top + 4)
+                if self.x() != x or self.y() != y:
+                    self.move(x, y)
+                return
+        if force_default:
+            screen = QApplication.primaryScreen()
+            if screen:
+                geo = screen.availableGeometry()
+                sx = self.store.settings.overlay_x
+                sy = self.store.settings.overlay_y
+                if sx is not None and sy is not None and not self.store.settings.dock_to_roblox:
+                    self.move(sx, sy)
+                else:
+                    self.move(geo.left() + (geo.width() - self.width()) // 2, geo.top() + 8)
+
+    def _apply_settings(self) -> None:
+        self.setWindowOpacity(self.store.settings.opacity)
+        if self.store.settings.dock_to_roblox:
+            self._user_dragged = False
+            self._sync_dock_position()
+
+    def _handle_game_joined(self, info: RobloxGameInfo) -> None:
+        short_name = info.name if len(info.name) <= 22 else info.name[:20] + "…"
+        self.game_badge.setText(f"🎮 {short_name}")
+        self.game_badge.setToolTip(f"{info.name} (Place {info.place_id})")
+        self.codes_pill_btn.setText("Searching…")
+        self.codes_tab.set_game(info, auto_search=self.store.settings.auto_search_codes)
+
+    def _update_codes_badge(self, count: int) -> None:
+        self.codes_pill_btn.setText(f"{count} Codes" if count else "No Codes")
+
+    def _set_btn_active(self, btn: QPushButton, active: bool) -> None:
+        btn.setProperty("active", active)
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+    def _handle_autoclick_state(self, active: bool) -> None:
+        self._set_btn_active(self.quick_ac_btn, active)
+        self.tools_tab.on_autoclick_changed(active)
+
+    def _handle_antiafk_state(self, active: bool) -> None:
+        self._set_btn_active(self.quick_afk_btn, active)
+        self.tools_tab.on_antiafk_changed(active)
+
+    def _handle_macro_state(self, status: str) -> None:
+        self.macros_tab.on_engine_state(status)
+        if status == "recording":
+            self.quick_macro_btn.setText("REC")
+            self._set_btn_active(self.quick_macro_btn, True)
+        elif status.startswith("playing:"):
+            self.quick_macro_btn.setText("▶")
+            self._set_btn_active(self.quick_macro_btn, True)
+        else:
+            self.quick_macro_btn.setText("●")
+            self._set_btn_active(self.quick_macro_btn, False)
+
+    def _toggle_macro_by_name(self, name: str) -> None:
+        if self.macro_engine.is_playing and self.macro_engine.playing_name == name:
+            self.macro_engine.stop_playback()
+            return
+        macro = self.store.macros.get(name)
+        if macro:
+            self.macro_engine.play_macro(macro)
+
+    def emergency_stop_all(self) -> None:
+        if self.macro_engine.is_recording:
+            self.macro_engine.stop_recording()
+        self.macro_engine.stop_playback()
+        self.autoclicker.stop()
+
+    # Dragging the top pill bar to reposition freely
+    def mousePressEvent(self, event) -> None:  # type: ignore[override]
+        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= self.COLLAPSED_HEIGHT:
+            self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:  # type: ignore[override]
+        if self._drag_pos is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self._user_dragged = True
+            new_pos = event.globalPosition().toPoint() - self._drag_pos
+            self.move(new_pos)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # type: ignore[override]
+        if self._drag_pos is not None:
+            self._drag_pos = None
+            if self._user_dragged:
+                self.store.settings.overlay_x = self.x()
+                self.store.settings.overlay_y = self.y()
+                self.store.save()
+        super().mouseReleaseEvent(event)
+
+    def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]
+        if event.position().y() <= self.COLLAPSED_HEIGHT:
+            self.toggle_expanded()
+            event.accept()
+            return
+        super().mouseDoubleClickEvent(event)
+
+    def shutdown_and_quit(self) -> None:
+        self._dock_timer.stop()
+        self.emergency_stop_all()
+        self.antiafk.stop()
+        self.keybind_engine.stop()
+        self.watcher.stop()
+        self.tray.hide()
+        QApplication.quit()

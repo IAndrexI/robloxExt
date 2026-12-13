@@ -1,0 +1,321 @@
+"""Sleek dark gaming-HUD stylesheet for BloxBar."""
+
+DARK_STYLESHEET = """
+QWidget {
+    color: #E8ECF4;
+    font-family: "Segoe UI", "Inter", sans-serif;
+    font-size: 12px;
+}
+
+#RootFrame {
+    background-color: rgba(15, 19, 28, 242);
+    border: 1px solid rgba(99, 130, 246, 0.38);
+    border-radius: 12px;
+}
+
+#TopPillBar {
+    background-color: rgba(20, 26, 39, 245);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+    border-top-left-radius: 11px;
+    border-top-right-radius: 11px;
+}
+
+#TopPillBar[collapsed="true"] {
+    border-bottom: none;
+    border-radius: 11px;
+}
+
+#BrandLabel {
+    font-weight: 700;
+    font-size: 12px;
+    color: #38BDF8;
+    letter-spacing: 0.3px;
+}
+
+#GameBadge {
+    background-color: rgba(56, 189, 248, 0.13);
+    border: 1px solid rgba(56, 189, 248, 0.28);
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: #E0F2FE;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+#CodesPillBtn {
+    background-color: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.38);
+    border-radius: 8px;
+    padding: 2px 8px;
+    color: #86EFAC;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+#CodesPillBtn:hover {
+    background-color: rgba(34, 197, 94, 0.28);
+}
+
+QPushButton {
+    background-color: #1E2738;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 7px;
+    padding: 5px 10px;
+    color: #E8ECF4;
+    font-weight: 500;
+}
+
+QPushButton:hover {
+    background-color: #28344B;
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+QPushButton:pressed {
+    background-color: #161E2C;
+}
+
+QPushButton:disabled {
+    color: #64748B;
+    background-color: #161C28;
+}
+
+QPushButton#PrimaryBtn {
+    background-color: #2563EB;
+    border: 1px solid #3B82F6;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+QPushButton#PrimaryBtn:hover {
+    background-color: #3B82F6;
+}
+
+QPushButton#DangerBtn {
+    background-color: #B91C1C;
+    border: 1px solid #EF4444;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+QPushButton#DangerBtn:hover {
+    background-color: #DC2626;
+}
+
+QPushButton#SuccessBtn {
+    background-color: #15803D;
+    border: 1px solid #22C55E;
+    color: #FFFFFF;
+    font-weight: 600;
+}
+
+QPushButton#SuccessBtn:hover {
+    background-color: #16A34A;
+}
+
+QPushButton#IconBtn {
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+    padding: 3px 7px;
+    min-width: 24px;
+    font-size: 11px;
+}
+
+QPushButton#IconBtn:hover {
+    background-color: rgba(56, 189, 248, 0.20);
+    border-color: rgba(56, 189, 248, 0.45);
+}
+
+QPushButton#IconBtn[active="true"] {
+    background-color: rgba(56, 189, 248, 0.28);
+    border: 1px solid #38BDF8;
+    color: #FFFFFF;
+}
+
+QPushButton#CloseBtn {
+    background-color: transparent;
+    border: none;
+    border-radius: 6px;
+    padding: 2px 6px;
+    color: #94A3B8;
+    font-weight: 700;
+}
+
+QPushButton#CloseBtn:hover {
+    background-color: rgba(239, 68, 68, 0.25);
+    color: #FCA5A5;
+}
+
+QTabWidget::pane {
+    border: none;
+    background: transparent;
+}
+
+QTabBar::tab {
+    background-color: rgba(255, 255, 255, 0.04);
+    color: #94A3B8;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    padding: 6px 12px;
+    margin: 4px 3px 2px 3px;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+QTabBar::tab:selected {
+    background-color: rgba(37, 99, 235, 0.28);
+    color: #F8FAFC;
+    border: 1px solid rgba(56, 189, 248, 0.45);
+}
+
+QTabBar::tab:hover:!selected {
+    background-color: rgba(255, 255, 255, 0.08);
+    color: #E2E8F0;
+}
+
+QLineEdit, QComboBox, QSpinBox, QDoubleSpinBox {
+    background-color: #131926;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 7px;
+    padding: 4px 8px;
+    color: #F1F5F9;
+}
+
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
+    border-color: #38BDF8;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 18px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #131926;
+    border: 1px solid rgba(56, 189, 248, 0.4);
+    selection-background-color: #2563EB;
+}
+
+QListWidget {
+    background-color: #111722;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+    padding: 4px;
+    outline: none;
+}
+
+QListWidget::item {
+    padding: 6px 8px;
+    border-radius: 6px;
+}
+
+QListWidget::item:selected {
+    background-color: rgba(37, 99, 235, 0.35);
+    color: #FFFFFF;
+}
+
+QScrollArea {
+    border: none;
+    background: transparent;
+}
+
+QScrollBar:vertical {
+    background: transparent;
+    width: 7px;
+    margin: 2px;
+}
+
+QScrollBar::handle:vertical {
+    background: rgba(148, 163, 184, 0.35);
+    border-radius: 3px;
+    min-height: 24px;
+}
+
+QScrollBar::handle:vertical:hover {
+    background: rgba(56, 189, 248, 0.65);
+}
+
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+    height: 0px;
+}
+
+QFrame#Card {
+    background-color: rgba(24, 32, 48, 0.85);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+}
+
+QFrame#CodeCard {
+    background-color: rgba(22, 30, 46, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 8px;
+}
+
+QFrame#CodeCard[used="true"] {
+    background-color: rgba(18, 22, 32, 0.55);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+}
+
+QLabel#CodeText {
+    font-family: "Cascadia Code", "Consolas", monospace;
+    font-size: 13px;
+    font-weight: 700;
+    color: #38BDF8;
+}
+
+QLabel#CodeText[used="true"] {
+    color: #64748B;
+}
+
+QLabel#MutedLabel {
+    color: #94A3B8;
+    font-size: 11px;
+}
+
+QLabel#NewBadge {
+    background-color: rgba(34, 197, 94, 0.22);
+    border: 1px solid rgba(34, 197, 94, 0.5);
+    border-radius: 5px;
+    padding: 1px 5px;
+    color: #86EFAC;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+QLabel#SectionTitle {
+    font-size: 12px;
+    font-weight: 700;
+    color: #CBD5E1;
+}
+
+QCheckBox {
+    spacing: 6px;
+}
+
+QCheckBox::indicator {
+    width: 15px;
+    height: 15px;
+    border-radius: 4px;
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    background-color: #131926;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #2563EB;
+    border-color: #38BDF8;
+}
+
+QSlider::groove:horizontal {
+    height: 5px;
+    background: #1E293B;
+    border-radius: 3px;
+}
+
+QSlider::handle:horizontal {
+    background: #38BDF8;
+    width: 14px;
+    height: 14px;
+    margin: -5px 0;
+    border-radius: 7px;
+}
+"""

@@ -1,4 +1,4 @@
-"""AI Agent tab: optional GPU gameplay observer, outcome analyzer, trainer, and goal-seeking runner."""
+"""AI Agent tab: Hugging Face Qwen3-VL gameplay reader, GPU policy trainer, and goal-seeking runner."""
 
 from __future__ import annotations
 
@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 from ..ai_agent import (
     AICapabilities,
     GameplayAIAgent,
+    analyze_demo_with_hf_vlm,
     analyze_demo_with_ollama_vlm,
     detect_ai_capabilities,
     has_trained_model,
@@ -34,13 +35,13 @@ from ..ai_recorder import (
     GameplayRecorder,
     delete_demonstration,
     list_demonstrations,
-    load_demonstration,
 )
 from ..config import ConfigStore
+from ..hf_vlm import HF_VLM_PRESETS, SHARED_HF_VLM
 
 
 class AIAgentTab(QWidget):
-    """UI for recording gameplay demonstrations, training on GPU, and running the AI agent."""
+    """UI for recording gameplay demonstrations, reading them with Hugging Face VLM, and running AI."""
 
     ai_activity_changed = Signal(str)  # "idle", "watching", "training", "running"
 
@@ -51,6 +52,7 @@ class AIAgentTab(QWidget):
     _sig_train_done = Signal(bool, str)
     _sig_agent_status = Signal(str)
     _sig_agent_state = Signal(bool)
+    _sig_vlm_status = Signal(str)
     _sig_vlm_done = Signal(str)
 
     def __init__(
@@ -66,6 +68,7 @@ class AIAgentTab(QWidget):
         self._caps = AICapabilities()
         self._current_game_name = "Roblox Game"
         self._training = False
+        self._analyzing_vlm = False
         self._demos: list[tuple[str, DemoAnalysis]] = []
 
         self._sig_caps.connect(self._apply_capabilities)
@@ -75,6 +78,7 @@ class AIAgentTab(QWidget):
         self._sig_train_done.connect(self._on_train_done)
         self._sig_agent_status.connect(self._on_agent_status)
         self._sig_agent_state.connect(self._on_agent_state)
+        self._sig_vlm_status.connect(self._on_agent_status)
         self._sig_vlm_done.connect(self._on_vlm_done)
 
         self._build_ui()
@@ -112,7 +116,7 @@ class AIAgentTab(QWidget):
 
         s = self.store.settings
 
-        # --- Card 1: Optional GPU & Engine Setup ---
+        # --- Card 1: Optional GPU & Hugging Face VLM Model Setup ---
         gpu_card = QFrame()
         gpu_card.setObjectName("Card")
         gpu_lay = QVBoxLayout(gpu_card)
@@ -133,26 +137,43 @@ class AIAgentTab(QWidget):
         backend_row = QHBoxLayout()
         backend_row.addWidget(QLabel("Engine:"))
         self.backend_combo = QComboBox()
-        self.backend_combo.addItem("Auto (GPU Policy → CPU)", "auto")
-        self.backend_combo.addItem("PyTorch CUDA Neural Policy", "pytorch_cuda")
-        self.backend_combo.addItem("Ollama Vision Goal-Seeker", "ollama_vlm")
+        self.backend_combo.addItem("Hugging Face VLM (Best Understanding)", "hf_vlm")
+        self.backend_combo.addItem("PyTorch CUDA Neural Policy (Fast 5 FPS)", "pytorch_cuda")
+        self.backend_combo.addItem("Ollama Vision Model", "ollama_vlm")
         self.backend_combo.addItem("Lightweight CPU Imitation", "cpu_imitation")
         idx = self.backend_combo.findData(s.ai_backend)
         if idx >= 0:
             self.backend_combo.setCurrentIndex(idx)
         self.backend_combo.currentIndexChanged.connect(self._on_ai_settings_changed)
         backend_row.addWidget(self.backend_combo, 1)
-
-        backend_row.addWidget(QLabel("VLM:"))
-        self.ollama_combo = QComboBox()
-        self.ollama_combo.addItem("(None detected)", "")
-        self.ollama_combo.currentIndexChanged.connect(self._on_ai_settings_changed)
-        backend_row.addWidget(self.ollama_combo, 1)
         gpu_lay.addLayout(backend_row)
+
+        hf_row = QHBoxLayout()
+        hf_row.addWidget(QLabel("HF Model:"))
+        self.hf_model_combo = QComboBox()
+        for repo_id, label in HF_VLM_PRESETS:
+            self.hf_model_combo.addItem(label, repo_id)
+        hf_idx = self.hf_model_combo.findData(s.ai_hf_model)
+        if hf_idx >= 0:
+            self.hf_model_combo.setCurrentIndex(hf_idx)
+        self.hf_model_combo.currentIndexChanged.connect(self._on_ai_settings_changed)
+        hf_row.addWidget(self.hf_model_combo, 1)
+
+        self.quant4_chk = QCheckBox("4-bit VRAM")
+        self.quant4_chk.setChecked(s.ai_hf_4bit)
+        self.quant4_chk.setToolTip("Runs Qwen3-VL-8B in ~6.5 GB VRAM on 16GB GPUs so Roblox stays smooth")
+        self.quant4_chk.toggled.connect(self._on_ai_settings_changed)
+        hf_row.addWidget(self.quant4_chk)
+
+        self.free_vram_btn = QPushButton("Free VRAM")
+        self.free_vram_btn.setToolTip("Unload the Hugging Face model from GPU memory")
+        self.free_vram_btn.clicked.connect(self._unload_vram)
+        hf_row.addWidget(self.free_vram_btn)
+        gpu_lay.addLayout(hf_row)
 
         root.addWidget(gpu_card)
 
-        # --- Card 2: Step 1 — Watch & Analyze Gameplay ---
+        # --- Card 2: Step 1 — Watch & Record Gameplay ---
         obs_card = QFrame()
         obs_card.setObjectName("Card")
         obs_lay = QVBoxLayout(obs_card)
@@ -165,7 +186,7 @@ class AIAgentTab(QWidget):
 
         obs_row1 = QHBoxLayout()
         self.demo_name_input = QLineEdit()
-        self.demo_name_input.setPlaceholderText("Demo name (e.g. Auto Farm Loop)")
+        self.demo_name_input.setPlaceholderText("Demo name (e.g. Build & Collect Loop)")
         obs_row1.addWidget(self.demo_name_input, 1)
 
         self.watch_btn = QPushButton("Watch Me Play")
@@ -175,7 +196,7 @@ class AIAgentTab(QWidget):
         obs_lay.addLayout(obs_row1)
 
         self.goal_input = QLineEdit()
-        self.goal_input.setPlaceholderText("Optional goal description (e.g. Collect coins and interact with E)")
+        self.goal_input.setPlaceholderText("Optional goal hint (e.g. Hire builders, collect money, upgrade)")
         self.goal_input.setText(s.ai_goal_prompt)
         self.goal_input.editingFinished.connect(self._on_ai_settings_changed)
         obs_lay.addWidget(self.goal_input)
@@ -201,14 +222,14 @@ class AIAgentTab(QWidget):
 
         root.addWidget(obs_card)
 
-        # --- Card 3: Step 2 — Analysis, GPU Training & Autonomous Playback ---
+        # --- Card 3: Step 2 — Deep VLM Reading, Training & Autonomous Playback ---
         run_card = QFrame()
         run_card.setObjectName("Card")
         run_lay = QVBoxLayout(run_card)
         run_lay.setContentsMargins(10, 8, 10, 8)
         run_lay.setSpacing(6)
 
-        run_title = QLabel("2. Train & Run Goal-Seeking AI")
+        run_title = QLabel("2. Understand & Run Goal-Seeking AI")
         run_title.setObjectName("SectionTitle")
         run_lay.addWidget(run_title)
 
@@ -217,19 +238,21 @@ class AIAgentTab(QWidget):
         self.demo_combo.currentIndexChanged.connect(self._on_demo_selected)
         demo_row.addWidget(self.demo_combo, 1)
 
-        self.vlm_btn = QPushButton("VLM Explain")
-        self.vlm_btn.setToolTip("Use local Ollama vision model to explain gameplay & reward loop")
+        self.vlm_btn = QPushButton("Analyze Gameplay (GPU)")
+        self.vlm_btn.setObjectName("PrimaryBtn")
+        self.vlm_btn.setToolTip("Uses Qwen3-VL on your GPU to read your gameplay frames, UI text, keys, and reward loop")
         self.vlm_btn.clicked.connect(self._run_vlm_analysis)
         demo_row.addWidget(self.vlm_btn)
 
         self.del_demo_btn = QPushButton("Delete")
         self.del_demo_btn.setObjectName("CloseBtn")
-        self.del_demo_btn.setToolTip("Delete selected gameplay demo")
         self.del_demo_btn.clicked.connect(self._delete_selected_demo)
         demo_row.addWidget(self.del_demo_btn)
         run_lay.addLayout(demo_row)
 
-        self.analysis_lbl = QLabel("Record a short 15–60s gameplay clip above so the AI can learn your actions and goal.")
+        self.analysis_lbl = QLabel(
+            "Record a 15-45s clip with 'Watch Me Play', then click 'Analyze Gameplay (GPU)' so Qwen3-VL reads what you are doing and what it rewards."
+        )
         self.analysis_lbl.setObjectName("MutedLabel")
         self.analysis_lbl.setWordWrap(True)
         run_lay.addWidget(self.analysis_lbl)
@@ -243,7 +266,7 @@ class AIAgentTab(QWidget):
         run_lay.addWidget(self.train_bar)
 
         thresh_row = QHBoxLayout()
-        self.thresh_lbl = QLabel(f"Action Sensitivity: {int(s.ai_action_threshold * 100)}%")
+        self.thresh_lbl = QLabel(f"Fast Policy Sensitivity: {int(s.ai_action_threshold * 100)}%")
         self.thresh_lbl.setObjectName("MutedLabel")
         thresh_row.addWidget(self.thresh_lbl)
         self.thresh_slider = QSlider(Qt.Orientation.Horizontal)
@@ -254,8 +277,7 @@ class AIAgentTab(QWidget):
         run_lay.addLayout(thresh_row)
 
         btn_row = QHBoxLayout()
-        self.train_btn = QPushButton("Train on GPU")
-        self.train_btn.setObjectName("PrimaryBtn")
+        self.train_btn = QPushButton("Train Fast Policy")
         self.train_btn.clicked.connect(self._start_training)
         btn_row.addWidget(self.train_btn, 1)
 
@@ -287,47 +309,33 @@ class AIAgentTab(QWidget):
         self._caps = caps
         if caps.cuda_available:
             short_gpu = caps.gpu_name.replace("NVIDIA GeForce ", "")
-            self.hw_badge.setText(f"CUDA Ready: {short_gpu} ({caps.vram_gb}GB)")
+            vlm_tag = " + HF VLM" if caps.hf_vlm_available else ""
+            self.hw_badge.setText(f"{short_gpu} ({caps.vram_gb}GB){vlm_tag}")
             self.hw_badge.setStyleSheet("color: #86EFAC; font-size: 11px; font-weight: 600;")
         elif caps.torch_installed:
             self.hw_badge.setText("CPU PyTorch")
         else:
-            self.hw_badge.setText("CPU Imitation (run install_gpu.bat for CUDA)")
-
-        self.ollama_combo.blockSignals(True)
-        self.ollama_combo.clear()
-        if caps.ollama_vision_models:
-            for m in caps.ollama_vision_models:
-                self.ollama_combo.addItem(f"{m} (Vision)", m)
-        elif caps.ollama_models:
-            self.ollama_combo.addItem("No vision model (pull qwen2.5vl / llava)", "")
-        else:
-            self.ollama_combo.addItem("Ollama not running", "")
-        saved = self.store.settings.ai_ollama_model
-        if saved:
-            i = self.ollama_combo.findData(saved)
-            if i >= 0:
-                self.ollama_combo.setCurrentIndex(i)
-        self.ollama_combo.blockSignals(False)
-        self.vlm_btn.setEnabled(bool(caps.ollama_vision_models) and self._selected_demo_stem() is not None)
-        self._update_train_btn_label()
-
-    def _update_train_btn_label(self) -> None:
-        use_gpu = self.gpu_chk.isChecked() and self._caps.cuda_available
-        self.train_btn.setText("Train on GPU" if use_gpu else "Train Policy (CPU)")
+            self.hw_badge.setText("CPU Mode (run install_gpu.bat for GPU)")
+        self._on_demo_selected()
 
     def _on_ai_settings_changed(self) -> None:
         s = self.store.settings
         s.ai_gpu_enabled = self.gpu_chk.isChecked()
-        s.ai_backend = self.backend_combo.currentData() or "auto"
-        s.ai_ollama_model = self.ollama_combo.currentData() or ""
+        s.ai_backend = self.backend_combo.currentData() or "hf_vlm"
+        s.ai_hf_model = self.hf_model_combo.currentData() or "Qwen/Qwen3-VL-8B-Instruct"
+        s.ai_hf_4bit = self.quant4_chk.isChecked()
         s.ai_capture_fps = int(self.fps_spin.value())
         s.ai_roblox_only = self.roblox_only_chk.isChecked()
         s.ai_action_threshold = round(self.thresh_slider.value() / 100.0, 2)
         s.ai_goal_prompt = self.goal_input.text().strip()
-        self.thresh_lbl.setText(f"Action Sensitivity: {self.thresh_slider.value()}%")
+        self.thresh_lbl.setText(f"Fast Policy Sensitivity: {self.thresh_slider.value()}%")
         self.store.save()
-        self._update_train_btn_label()
+
+    def _unload_vram(self) -> None:
+        if self.agent.is_running:
+            self.agent.stop()
+        SHARED_HF_VLM.unload()
+        self.live_status_lbl.setText("Unloaded Hugging Face model from GPU VRAM.")
 
     def _selected_demo_stem(self) -> str | None:
         data = self.demo_combo.currentData()
@@ -339,7 +347,12 @@ class AIAgentTab(QWidget):
         self.demo_combo.blockSignals(True)
         self.demo_combo.clear()
         for stem, analysis in self._demos:
-            badge = " [Trained]" if has_trained_model(stem) else ""
+            tags = []
+            if analysis.vlm_analysis:
+                tags.append("Analyzed")
+            if has_trained_model(stem):
+                tags.append("Trained")
+            badge = f" [{'/'.join(tags)}]" if tags else ""
             label = f"{analysis.demo_name} ({analysis.game_name}, {analysis.duration_sec}s){badge}"
             self.demo_combo.addItem(label, stem)
             if stem == current:
@@ -352,32 +365,31 @@ class AIAgentTab(QWidget):
     def _on_demo_selected(self) -> None:
         stem = self._selected_demo_stem()
         has_demo = bool(stem)
-        self.train_btn.setEnabled(has_demo and not self._training and self._caps.torch_installed)
-        self.run_btn.setEnabled(has_demo and not self._training)
-        self.del_demo_btn.setEnabled(has_demo and not self.agent.is_running)
-        self.vlm_btn.setEnabled(has_demo and bool(self._caps.ollama_vision_models))
+        busy = self._training or self._analyzing_vlm or self.agent.is_running
+        self.train_btn.setEnabled(has_demo and not busy and self._caps.torch_installed)
+        self.run_btn.setEnabled(has_demo and not self._training and not self._analyzing_vlm)
+        self.del_demo_btn.setEnabled(has_demo and not busy)
+        self.vlm_btn.setEnabled(has_demo and not busy and (self._caps.hf_vlm_available or bool(self._caps.ollama_vision_models)))
 
         if not stem:
             self.analysis_lbl.setText(
-                "Record a 15–60s gameplay clip above so the AI can analyze your key interactions and goal."
+                "Record a 15-45s clip with 'Watch Me Play', then click 'Analyze Gameplay (GPU)' so Qwen3-VL reads your actions and goals."
             )
             return
 
         for s, analysis in self._demos:
             if s == stem:
-                lines = [analysis.goal_summary]
                 if analysis.vlm_analysis:
-                    lines.append(f"\nVLM Insight: {analysis.vlm_analysis[:260]}")
-                if not self._caps.torch_installed:
-                    lines.append("Note: Using fast Visual Imitation (install PyTorch CUDA via install_gpu.bat for GPU neural training).")
-                self.analysis_lbl.setText("\n".join(lines))
+                    self.analysis_lbl.setText(analysis.vlm_analysis)
+                else:
+                    self.analysis_lbl.setText(analysis.goal_summary)
                 break
 
     def _toggle_watch(self) -> None:
         if self.recorder.is_recording:
             self.recorder.stop()
             self.watch_btn.setText("Watch Me Play")
-            self.watch_status_lbl.setText("Analyzing interactions & outcomes...")
+            self.watch_status_lbl.setText("Saving & indexing gameplay frames...")
             return
 
         if self.agent.is_running:
@@ -416,12 +428,57 @@ class AIAgentTab(QWidget):
         self.watch_status_lbl.setText(f"Saved {analysis.frame_count} frames ({analysis.duration_sec}s)")
         self.refresh_demos(select_stem=stem)
 
+    def _run_vlm_analysis(self) -> None:
+        stem = self._selected_demo_stem()
+        if not stem or self._analyzing_vlm:
+            return
+        if not self.gpu_chk.isChecked():
+            self.live_status_lbl.setText("Check 'Allow GPU Usage' above so Qwen3-VL can analyze your gameplay on GPU.")
+            return
+
+        self._analyzing_vlm = True
+        self.vlm_btn.setEnabled(False)
+        self.run_btn.setEnabled(False)
+        self.ai_activity_changed.emit("training")
+        s = self.store.settings
+        goal_hint = self.goal_input.text().strip()
+
+        def _worker() -> None:
+            try:
+                if self._caps.hf_vlm_available:
+                    text = analyze_demo_with_hf_vlm(
+                        stem,
+                        model_id=s.ai_hf_model,
+                        use_gpu=s.ai_gpu_enabled,
+                        use_4bit=s.ai_hf_4bit,
+                        goal_hint=goal_hint,
+                        on_status=lambda m: self._sig_vlm_status.emit(m),
+                    )
+                elif self._caps.ollama_vision_models:
+                    text = analyze_demo_with_ollama_vlm(
+                        stem, self._caps.ollama_vision_models[0], goal_hint=goal_hint
+                    )
+                else:
+                    text = "Hugging Face transformers not installed. Run install_gpu.bat."
+                self._sig_vlm_done.emit(text)
+            except Exception as exc:
+                self._sig_vlm_done.emit(f"Gameplay VLM analysis failed: {exc}")
+
+        threading.Thread(target=_worker, name="HFVLMAnalyzeWorker", daemon=True).start()
+
+    def _on_vlm_done(self, text: str) -> None:
+        self._analyzing_vlm = False
+        self.analysis_lbl.setText(text)
+        self.live_status_lbl.setText("Gameplay analysis ready — click 'Run AI Agent' to perform the goal.")
+        self.ai_activity_changed.emit("idle")
+        self.refresh_demos(select_stem=self._selected_demo_stem())
+
     def _start_training(self) -> None:
         stem = self._selected_demo_stem()
         if not stem or self._training:
             return
         if not self._caps.torch_installed:
-            self.live_status_lbl.setText("PyTorch not installed. Run install_gpu.bat for GPU training, or click Run AI Agent for CPU Imitation.")
+            self.live_status_lbl.setText("PyTorch not installed. Run install_gpu.bat for GPU training.")
             return
 
         self._training = True
@@ -430,7 +487,7 @@ class AIAgentTab(QWidget):
         self.train_bar.setValue(5)
         self.train_bar.show()
         use_gpu = self.gpu_chk.isChecked()
-        self.live_status_lbl.setText("Training neural gameplay policy...")
+        self.live_status_lbl.setText("Training fast neural policy on GPU...")
         self.ai_activity_changed.emit("training")
 
         def _worker() -> None:
@@ -459,29 +516,6 @@ class AIAgentTab(QWidget):
         self.ai_activity_changed.emit("idle")
         self.refresh_demos(select_stem=self._selected_demo_stem())
 
-    def _run_vlm_analysis(self) -> None:
-        stem = self._selected_demo_stem()
-        model = self.ollama_combo.currentData()
-        if not stem or not model:
-            return
-        if not self.gpu_chk.isChecked():
-            self.live_status_lbl.setText("Enable 'Allow GPU Usage' above to run local Ollama Vision analysis.")
-            return
-        self.vlm_btn.setEnabled(False)
-        self.live_status_lbl.setText(f"Analyzing gameplay keyframes with {model}...")
-        goal_hint = self.goal_input.text().strip()
-
-        def _worker() -> None:
-            text = analyze_demo_with_ollama_vlm(stem, str(model), goal_hint=goal_hint)
-            self._sig_vlm_done.emit(text)
-
-        threading.Thread(target=_worker, name="VLMExplainWorker", daemon=True).start()
-
-    def _on_vlm_done(self, text: str) -> None:
-        self.vlm_btn.setEnabled(True)
-        self.analysis_lbl.setText(text)
-        self.live_status_lbl.setText("VLM gameplay analysis complete.")
-
     def _toggle_agent(self) -> None:
         if self.agent.is_running:
             self.agent.stop()
@@ -493,10 +527,16 @@ class AIAgentTab(QWidget):
             self.recorder.stop()
 
         s = self.store.settings
+        if s.ai_backend == "hf_vlm" and not s.ai_gpu_enabled:
+            self.live_status_lbl.setText("Enable 'Allow GPU Usage' above to run Hugging Face Qwen3-VL on your GPU.")
+            return
+
         self.agent.start(
             file_stem=stem,
             use_gpu=s.ai_gpu_enabled,
             backend=s.ai_backend,
+            hf_model=s.ai_hf_model,
+            hf_4bit=s.ai_hf_4bit,
             ollama_model=s.ai_ollama_model,
             fps=s.ai_capture_fps,
             threshold=s.ai_action_threshold,
@@ -513,12 +553,13 @@ class AIAgentTab(QWidget):
             self.run_btn.setObjectName("DangerBtn")
             self.watch_btn.setEnabled(False)
             self.train_btn.setEnabled(False)
+            self.vlm_btn.setEnabled(False)
             self.ai_activity_changed.emit("running")
         else:
             self.run_btn.setText("Run AI Agent")
             self.run_btn.setObjectName("SuccessBtn")
             self.watch_btn.setEnabled(True)
-            self.train_btn.setEnabled(self._selected_demo_stem() is not None and self._caps.torch_installed)
+            self._on_demo_selected()
             self.ai_activity_changed.emit("idle")
         self.run_btn.style().unpolish(self.run_btn)
         self.run_btn.style().polish(self.run_btn)

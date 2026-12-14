@@ -172,6 +172,15 @@ class TestProcessLifecycleAndAI(unittest.TestCase):
             finally:
                 ai_recorder.AI_DEMOS_DIR = old_dir
 
+    def test_hf_vlm_presets_and_mini_peek_state(self) -> None:
+        from bloxbar.hf_vlm import HF_VLM_PRESETS, HFGameplayVLM
+
+        ids = [m[0] for m in HF_VLM_PRESETS]
+        self.assertIn("Qwen/Qwen3-VL-8B-Instruct", ids)
+        self.assertIn("Qwen/Qwen3-VL-4B-Instruct", ids)
+        vlm = HFGameplayVLM()
+        self.assertFalse(vlm.is_loaded)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -60,12 +60,14 @@ class AppSettings:
     overlay_x: int | None = None
     overlay_y: int | None = None
     # Roblox auto-lifecycle & attachment
-    only_show_over_roblox: bool = True
+    only_show_over_roblox: bool = False
     auto_launch_with_roblox: bool = True
     auto_close_with_roblox: bool = True
     # Optional GPU AI Gameplay Agent
     ai_gpu_enabled: bool = False
-    ai_backend: str = "auto"  # "auto", "pytorch_cuda", "ollama_vlm", "cpu_imitation"
+    ai_backend: str = "hf_vlm"  # "hf_vlm", "auto", "pytorch_cuda", "ollama_vlm", "cpu_imitation"
+    ai_hf_model: str = "Qwen/Qwen3-VL-8B-Instruct"
+    ai_hf_4bit: bool = True
     ai_ollama_model: str = ""
     ai_capture_fps: int = 4
     ai_action_threshold: float = 0.45

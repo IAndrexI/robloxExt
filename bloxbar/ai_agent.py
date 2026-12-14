@@ -25,9 +25,12 @@ from .ai_recorder import (
     capture_roblox_frame,
     compute_frame_deltas,
     encode_image_b64,
+    load_demo_keyframe_notes,
     load_demonstration,
+    update_demo_vlm_analysis,
 )
 from .config import DATA_DIR
+from .hf_vlm import SHARED_HF_VLM, is_hf_stack_available
 from . import win32_input
 
 AI_MODELS_DIR = DATA_DIR / "ai_models"
@@ -39,6 +42,8 @@ VISION_MODEL_HINTS = ("vision", "llava", "vl", "minicpm-v", "moondream", "gemma3
 class AICapabilities:
     torch_installed: bool = False
     cuda_available: bool = False
+    hf_vlm_available: bool = False
+    bitsandbytes_available: bool = False
     gpu_name: str = ""
     vram_gb: float = 0.0
     ollama_running: bool = False
@@ -66,6 +71,10 @@ def detect_ai_capabilities() -> AICapabilities:
             caps.vram_gb = round(props.total_memory / (1024**3), 1)
     except Exception:
         pass
+
+    has_tf, has_bnb = is_hf_stack_available()
+    caps.hf_vlm_available = caps.torch_installed and has_tf
+    caps.bitsandbytes_available = has_bnb
 
     try:
         r = requests.get(f"{OLLAMA_URL}/api/tags", timeout=1.5)
@@ -239,6 +248,36 @@ def has_trained_model(file_stem: str) -> bool:
     return (AI_MODELS_DIR / f"{file_stem}.pt").exists()
 
 
+def analyze_demo_with_hf_vlm(
+    file_stem: str,
+    model_id: str = "Qwen/Qwen3-VL-8B-Instruct",
+    use_gpu: bool = True,
+    use_4bit: bool = True,
+    goal_hint: str = "",
+    on_status: Callable[[str], None] | None = None,
+) -> str:
+    """Use Hugging Face Qwen3-VL on GPU to deeply read and explain the player's gameplay method."""
+    _data, analysis, keyframes = load_demonstration(file_stem)
+    notes = load_demo_keyframe_notes(file_stem)
+    top_keys = ", ".join(f"{s.action.upper()} ({s.count}x)" for s in analysis.top_actions[:8]) or "none"
+
+    result = SHARED_HF_VLM.understand_gameplay_demo(
+        game_name=analysis.game_name,
+        keyframes_b64=keyframes,
+        timeline_notes=notes,
+        top_keys_summary=top_keys,
+        goal_hint=goal_hint,
+        model_id=model_id,
+        use_gpu=use_gpu,
+        use_4bit=use_4bit,
+        on_status=on_status,
+    )
+    summary = result.get("summary", "").strip()
+    if summary:
+        update_demo_vlm_analysis(file_stem, summary)
+    return summary
+
+
 def analyze_demo_with_ollama_vlm(
     file_stem: str,
     model_name: str,
@@ -346,7 +385,9 @@ class GameplayAIAgent:
         self,
         file_stem: str,
         use_gpu: bool = True,
-        backend: str = "auto",
+        backend: str = "hf_vlm",
+        hf_model: str = "Qwen/Qwen3-VL-8B-Instruct",
+        hf_4bit: bool = True,
         ollama_model: str = "",
         fps: int = 5,
         threshold: float = 0.45,
@@ -362,7 +403,18 @@ class GameplayAIAgent:
 
         self._thread = threading.Thread(
             target=self._run_loop,
-            args=(file_stem, use_gpu, backend, ollama_model, fps, threshold, roblox_only, goal_prompt),
+            args=(
+                file_stem,
+                use_gpu,
+                backend,
+                hf_model,
+                hf_4bit,
+                ollama_model,
+                fps,
+                threshold,
+                roblox_only,
+                goal_prompt,
+            ),
             name="GameplayAIAgent",
             daemon=True,
         )
@@ -500,11 +552,101 @@ class GameplayAIAgent:
                     self._emit_status(f"VLM step error: {exc}")
                     self._stop_event.wait(1.0)
 
+    def _run_hf_vlm_loop(
+        self,
+        file_stem: str,
+        analysis: DemoAnalysis,
+        hf_model: str,
+        use_gpu: bool,
+        use_4bit: bool,
+        roblox_only: bool,
+        goal_prompt: str,
+    ) -> None:
+        playbook = analysis.vlm_analysis.strip()
+        if not playbook:
+            self._emit_status(f"First reading your recorded demo with {hf_model}...")
+            try:
+                playbook = analyze_demo_with_hf_vlm(
+                    file_stem,
+                    model_id=hf_model,
+                    use_gpu=use_gpu,
+                    use_4bit=use_4bit,
+                    goal_hint=goal_prompt,
+                    on_status=self._emit_status,
+                )
+            except Exception as exc:
+                self._emit_status(f"HF VLM load failed: {exc}")
+                return
+        if goal_prompt.strip():
+            playbook = f"User goal: {goal_prompt.strip()}\n{playbook}"
+
+        allowed = [
+            s.action for s in analysis.top_actions if not s.action.startswith("mouse_")
+        ] or ["w", "a", "s", "d", "space", "e", "f", "1", "2", "3"]
+        history: list[str] = []
+
+        self._emit_status(f"HF VLM Active ({hf_model}) — watching Roblox...")
+        with mss.mss() as sct:
+            while not self._stop_event.is_set():
+                if roblox_only and not win32_input.is_roblox_foreground():
+                    self._release_all_inputs()
+                    self._emit_status("Paused — focus Roblox window to resume HF VLM Agent")
+                    self._stop_event.wait(0.3)
+                    continue
+
+                _arr, win, pil_img = capture_roblox_frame(sct, return_pil=True)
+                if pil_img is None:
+                    self._stop_event.wait(0.3)
+                    continue
+
+                try:
+                    step = SHARED_HF_VLM.plan_live_action(
+                        live_image=pil_img,
+                        game_name=analysis.game_name,
+                        playbook_summary=playbook,
+                        allowed_keys=allowed,
+                        recent_history=history,
+                        model_id=hf_model,
+                        use_gpu=use_gpu,
+                        use_4bit=use_4bit,
+                        on_status=self._emit_status,
+                    )
+                except Exception as exc:
+                    self._emit_status(f"HF VLM inference error: {exc}")
+                    self._stop_event.wait(1.0)
+                    continue
+
+                if self._stop_event.is_set():
+                    break
+
+                valid_keys = [
+                    k for k in step.keys if k in ACTION_INDEX and not k.startswith("mouse_")
+                ]
+                act_summary = f"keys={valid_keys}, click={step.click} ({step.reason})"
+                history.append(act_summary)
+                if len(history) > 8:
+                    history = history[-8:]
+
+                self._emit_status(f"Sees: {step.observation} | Action: {valid_keys or ('click' if step.click else 'wait')} — {step.reason}")
+
+                if not roblox_only or win32_input.is_roblox_foreground():
+                    for k in valid_keys:
+                        if win32_input.key_down(k):
+                            self._held_keys.add(k)
+                    if step.click is not None and win and win.width > 0 and win.height > 0:
+                        cx = int(win.left + step.click[0] * win.width)
+                        cy = int(win.top + step.click[1] * win.height)
+                        win32_input.mouse_click("left", cx, cy)
+                    self._stop_event.wait(step.hold_ms / 1000.0)
+                    self._release_all_inputs()
+
     def _run_loop(
         self,
         file_stem: str,
         use_gpu: bool,
         backend: str,
+        hf_model: str,
+        hf_4bit: bool,
         ollama_model: str,
         fps: int,
         threshold: float,
@@ -518,6 +660,19 @@ class GameplayAIAgent:
             self._running = False
             if self._on_state_changed:
                 self._on_state_changed(False)
+            return
+
+        # Route to Hugging Face GPU VLM mode (best gameplay reading & goal understanding)
+        if backend == "hf_vlm" and use_gpu:
+            try:
+                self._run_hf_vlm_loop(
+                    file_stem, analysis, hf_model, use_gpu, hf_4bit, roblox_only, goal_prompt
+                )
+            finally:
+                self._release_all_inputs()
+                self._running = False
+                if self._on_state_changed:
+                    self._on_state_changed(False)
             return
 
         # Route to Ollama VLM mode if explicitly requested

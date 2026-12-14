@@ -8,8 +8,9 @@
 
 ## Features
 
-- **Native-Style Top-Bar HUD Attached to Roblox**
-  - Tracks Roblox's visible DWM window bounds smoothly (~25 FPS), hides automatically when Roblox is minimized or unfocused, and pops right back up when you focus Roblox.
+- **Always-Present Top-Bar HUD Attached to Roblox**
+  - Tracks Roblox's visible DWM window bounds smoothly (~25 FPS) with HiDPI support.
+  - Clicking **Hide** shrinks ProtuBlox into a tiny, always-clickable **`ProtuBlox [Open]`** mini tab at the top edge so you can reopen it anytime (or press `F9`).
   - Clear, text-labeled controls (`Codes`, `Click`, `AFK`, `Macro`, `AI`, `Menu`, `Hide`) — zero ambiguous emojis.
   - Dynamically resizes the expanded drawer so empty states (such as when no codes are available) stay compact instead of blocking your screen.
 - **Automatic Game Detection & Code Finder (`Codes`)**
@@ -31,10 +32,10 @@
   - Auto-close exits ProtuBlox cleanly after a 6-second grace period (surviving server hops) once Roblox closes.
 - **Optional GPU AI Gameplay Analyzer & Imitation Agent (`AI Agent`)**
   - **Strict opt-in GPU toggle** (`Allow GPU Usage`): off by default until you turn it on.
-  - **Watch & Analyze (`👁 Watch Me Play`)**: captures Roblox gameplay frames alongside your keyboard/mouse interactions, measures which key presses produce visual/HUD changes and rewards, and summarizes the learned method.
-  - **GPU Neural Policy (PyTorch CUDA)**: trains an outcome-weighted 6-channel CNN (`RGB + motion delta`) directly on your NVIDIA GPU to predict keys, click coordinates, and goal progress — with automatic stuck-screen recovery nudges.
-  - **Local Ollama Vision Goal-Seeker**: optionally uses a local GPU vision model (e.g. `qwen2.5vl`, `llama3.2-vision`, `llava`) to explain your gameplay loop and plan goal-directed actions.
-  - **Zero-GPU Fallback**: works out of the box with fast CPU Visual Imitation even without PyTorch installed.
+  - **Hugging Face `Qwen/Qwen3-VL-8B-Instruct` (4-bit NF4 on CUDA, ~6.5 GB VRAM)** — recommended flagship open-weight GUI & game-screen VLM for 16 GB GPUs (RTX 5080), plus `Qwen/Qwen3-VL-4B-Instruct` (faster realtime) and `Qwen/Qwen2.5-VL-7B-Instruct`.
+  - **Deep Gameplay Reading (`Watch Me Play` → `Analyze Gameplay (GPU)`)**: records chronological `768×432` gameplay frames paired with your exact key/click timeline, then uses Qwen3-VL to read on-screen UI text, HUD counters, prompts, and rewards to produce a structured step-by-step goal strategy.
+  - **Goal-Seeking Live Agent (`Run AI Agent`)**: inspects live Roblox screens with Qwen3-VL to execute the keys/clicks needed to achieve the same goal, with an instant **Free VRAM** button and `F8` emergency stop.
+  - **Fast Local Policy & CPU Fallback**: also supports a fast 5 FPS PyTorch CUDA CNN behavioral-cloning policy or zero-GPU CPU visual imitation.
 
 ---
 

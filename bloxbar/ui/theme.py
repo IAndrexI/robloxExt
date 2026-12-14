@@ -25,6 +25,25 @@ QWidget {
     border-radius: 11px;
 }
 
+#MiniPeekBar {
+    background-color: rgba(18, 24, 38, 225);
+    border-radius: 11px;
+}
+
+#MiniOpenBtn {
+    background-color: #2563EB;
+    border: 1px solid #3B82F6;
+    border-radius: 6px;
+    padding: 1px 8px;
+    color: #FFFFFF;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+#MiniOpenBtn:hover {
+    background-color: #3B82F6;
+}
+
 #BrandLabel {
     font-weight: 700;
     font-size: 12px;

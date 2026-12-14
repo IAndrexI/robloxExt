@@ -60,6 +60,8 @@ class ProtuBloxOverlay(QWidget):
 
     BAR_WIDTH = 660
     COLLAPSED_HEIGHT = 38
+    MINI_WIDTH = 152
+    MINI_HEIGHT = 28
 
     def __init__(self, auto_launched: bool = False) -> None:
         super().__init__()
@@ -69,7 +71,8 @@ class ProtuBloxOverlay(QWidget):
         self._roblox_seen_running = auto_launched or process_lifecycle.is_roblox_running()
         self._roblox_absent_ticks = 0
         self._expanded = False
-        self._manually_hidden = False
+        self._minimized_to_peek = False
+        self._auto_peeked = False
         self._drag_pos: QPoint | None = None
         self._user_dragged = False
         self._codes_count = 0
@@ -178,6 +181,29 @@ class ProtuBloxOverlay(QWidget):
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
+        # --- Always-Present Mini Peek Handle (shown when Hidden so you can reopen anytime) ---
+        self.mini_bar = QFrame()
+        self.mini_bar.setObjectName("MiniPeekBar")
+        self.mini_bar.setFixedHeight(self.MINI_HEIGHT)
+        mini_lay = QHBoxLayout(self.mini_bar)
+        mini_lay.setContentsMargins(10, 2, 6, 2)
+        mini_lay.setSpacing(6)
+
+        mini_lbl = QLabel("ProtuBlox")
+        mini_lbl.setObjectName("BrandLabel")
+        mini_lbl.setCursor(Qt.CursorShape.OpenHandCursor)
+        mini_lay.addWidget(mini_lbl)
+
+        self.mini_open_btn = QPushButton("Open")
+        self.mini_open_btn.setObjectName("MiniOpenBtn")
+        self.mini_open_btn.setFixedHeight(20)
+        self.mini_open_btn.setToolTip("Restore ProtuBlox bar (or press F9)")
+        self.mini_open_btn.clicked.connect(self.restore_from_peek)
+        mini_lay.addWidget(self.mini_open_btn)
+
+        self.mini_bar.hide()
+        root_lay.addWidget(self.mini_bar)
+
         # --- Compact Top Pill Bar (clean text controls, no emojis) ---
         self.top_bar = QFrame()
         self.top_bar.setObjectName("TopPillBar")
@@ -245,8 +271,8 @@ class ProtuBloxOverlay(QWidget):
         self.close_btn = QPushButton("Hide")
         self.close_btn.setObjectName("CloseBtn")
         self.close_btn.setFixedHeight(25)
-        self.close_btn.setToolTip("Hide to system tray (press F9 or click tray icon to show)")
-        self.close_btn.clicked.connect(self._manual_hide)
+        self.close_btn.setToolTip("Shrink to a tiny always-visible ProtuBlox tab (click Open or press F9 anytime)")
+        self.close_btn.clicked.connect(self.minimize_to_peek)
         bar_lay.addWidget(self.close_btn)
 
         root_lay.addWidget(self.top_bar)
@@ -311,17 +337,38 @@ class ProtuBloxOverlay(QWidget):
         )
         self.tray.show()
 
-    def _manual_hide(self) -> None:
-        self._manually_hidden = True
-        self.hide()
-
-    def _tray_show(self) -> None:
-        self._manually_hidden = False
-        self.show()
+    def minimize_to_peek(self) -> None:
+        """Shrink to the tiny always-present ProtuBlox handle instead of vanishing."""
+        self._minimized_to_peek = True
+        self._expanded = False
+        self.drawer.hide()
+        self.top_bar.hide()
+        self.mini_bar.show()
+        self.expand_btn.setText("Menu")
+        self.setWindowOpacity(max(0.65, self.store.settings.opacity * 0.85))
+        self._update_window_size()
+        if not self.isVisible():
+            self.show()
         self.raise_()
 
+    def restore_from_peek(self) -> None:
+        """Restore the full ProtuBlox top bar from the mini peek handle."""
+        self._minimized_to_peek = False
+        self._auto_peeked = False
+        self.mini_bar.hide()
+        self.top_bar.show()
+        self.setWindowOpacity(self.store.settings.opacity)
+        self._update_window_size()
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+
+    def _tray_show(self) -> None:
+        self.restore_from_peek()
+
     def open_tab(self, index: int) -> None:
-        self._manually_hidden = False
+        if self._minimized_to_peek or self._auto_peeked:
+            self.restore_from_peek()
         if not self.isVisible():
             self.show()
         self.tabs.setCurrentIndex(index)
@@ -331,10 +378,9 @@ class ProtuBloxOverlay(QWidget):
             self._update_window_size()
 
     def toggle_expanded(self) -> None:
-        if not self.isVisible():
-            self._manually_hidden = False
-            self.show()
-            self.raise_()
+        if self._minimized_to_peek or self._auto_peeked or not self.isVisible():
+            self.restore_from_peek()
+            self.set_expanded(True)
             return
         self.set_expanded(not self._expanded)
 
@@ -355,12 +401,14 @@ class ProtuBloxOverlay(QWidget):
         return 450  # Settings
 
     def _update_window_size(self) -> None:
-        if not self._expanded:
-            target_h = self.COLLAPSED_HEIGHT
+        if self._minimized_to_peek or self._auto_peeked:
+            target_w, target_h = self.MINI_WIDTH, self.MINI_HEIGHT
+        elif not self._expanded:
+            target_w, target_h = self.BAR_WIDTH, self.COLLAPSED_HEIGHT
         else:
-            target_h = self._compute_expanded_height()
-        if self.width() != self.BAR_WIDTH or self.height() != target_h:
-            self.setFixedSize(self.BAR_WIDTH, target_h)
+            target_w, target_h = self.BAR_WIDTH, self._compute_expanded_height()
+        if self.width() != target_w or self.height() != target_h:
+            self.setFixedSize(target_w, target_h)
             self._sync_dock_position()
 
     def set_expanded(self, expanded: bool) -> None:
@@ -389,20 +437,40 @@ class ProtuBloxOverlay(QWidget):
 
         win = win32_input.find_roblox_window()
 
-        # Native Roblox-attached visibility: only show when Roblox (or ProtuBlox) is active
-        if self.store.settings.only_show_over_roblox and not self._manually_hidden:
+        # Always keep the overlay present (never vanish completely!)
+        if not self.isVisible():
+            self.show()
+
+        # Optional: shrink cleanly to the tiny mini peek tab when Roblox is unfocused
+        if self.store.settings.only_show_over_roblox and not self._minimized_to_peek:
             if win is not None:
-                should_show = win32_input.is_roblox_foreground() or self._is_self_foreground()
-                if should_show and not self.isVisible():
-                    self.show()
-                elif not should_show and self.isVisible():
-                    self.hide()
-                    return
-            elif process_lifecycle.is_roblox_running():
-                # Roblox is running but minimized -> hide attached HUD
-                if self.isVisible():
-                    self.hide()
-                return
+                roblox_active = win32_input.is_roblox_foreground() or self._is_self_foreground()
+                if not roblox_active and not self._auto_peeked:
+                    self._auto_peeked = True
+                    self._expanded = False
+                    self.drawer.hide()
+                    self.top_bar.hide()
+                    self.mini_bar.show()
+                    self.expand_btn.setText("Menu")
+                    self._update_window_size()
+                elif roblox_active and self._auto_peeked:
+                    self._auto_peeked = False
+                    self.mini_bar.hide()
+                    self.top_bar.show()
+                    self._update_window_size()
+            elif process_lifecycle.is_roblox_running() and not self._auto_peeked:
+                self._auto_peeked = True
+                self._expanded = False
+                self.drawer.hide()
+                self.top_bar.hide()
+                self.mini_bar.show()
+                self._update_window_size()
+        elif not self.store.settings.only_show_over_roblox and self._auto_peeked:
+            self._auto_peeked = False
+            if not self._minimized_to_peek:
+                self.mini_bar.hide()
+                self.top_bar.show()
+                self._update_window_size()
 
         if self.store.settings.dock_to_roblox and not self._user_dragged and win is not None:
             # Convert Win32 physical pixels to Qt logical coordinates using the screen's DPI scale
@@ -431,11 +499,10 @@ class ProtuBloxOverlay(QWidget):
                     self.move(geo.left() + (geo.width() - self.width()) // 2, geo.top() + 8)
 
     def _apply_settings(self) -> None:
-        self.setWindowOpacity(self.store.settings.opacity)
+        if not self._minimized_to_peek:
+            self.setWindowOpacity(self.store.settings.opacity)
         if self.store.settings.dock_to_roblox:
             self._user_dragged = False
-        if not self.store.settings.only_show_over_roblox and not self._manually_hidden:
-            self.show()
         self._sync_dock_position()
 
     def _handle_game_joined(self, info: RobloxGameInfo) -> None:
@@ -557,6 +624,10 @@ class ProtuBloxOverlay(QWidget):
         super().mouseReleaseEvent(event)
 
     def mouseDoubleClickEvent(self, event) -> None:  # type: ignore[override]
+        if self._minimized_to_peek or self._auto_peeked:
+            self.restore_from_peek()
+            event.accept()
+            return
         if event.position().y() <= self.COLLAPSED_HEIGHT:
             self.toggle_expanded()
             event.accept()

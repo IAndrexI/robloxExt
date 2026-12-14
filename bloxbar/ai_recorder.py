@@ -128,7 +128,7 @@ def capture_roblox_frame(
     small = img.resize(size, Image.Resampling.BILINEAR)
     arr = np.asarray(small, dtype=np.uint8)
     if return_pil:
-        keyframe = img.resize((640, 360), Image.Resampling.BILINEAR)
+        keyframe = img.resize((768, 432), Image.Resampling.BILINEAR)
         return arr, win, keyframe
     return arr, win, None
 
@@ -266,6 +266,7 @@ def save_demonstration(
     goal_targets: np.ndarray,
     analysis: DemoAnalysis,
     keyframes_b64: list[str] | None = None,
+    keyframe_notes: list[str] | None = None,
 ) -> Path:
     AI_DEMOS_DIR.mkdir(parents=True, exist_ok=True)
     safe = "".join(c if (c.isalnum() or c in "-_ ") else "_" for c in demo_name).strip() or "demo"
@@ -284,9 +285,23 @@ def save_demonstration(
     meta = analysis.to_dict()
     meta["file_stem"] = safe
     if keyframes_b64:
-        meta["keyframes_b64"] = keyframes_b64[:4]
+        meta["keyframes_b64"] = keyframes_b64[:6]
+    if keyframe_notes:
+        meta["keyframe_notes"] = keyframe_notes[:6]
     meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
     return npz_path
+
+
+def update_demo_vlm_analysis(file_stem: str, vlm_text: str) -> None:
+    meta_path = AI_DEMOS_DIR / f"{file_stem}.json"
+    if not meta_path.exists():
+        return
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        raw["vlm_analysis"] = vlm_text
+        meta_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def list_demonstrations() -> list[tuple[str, DemoAnalysis]]:
@@ -310,6 +325,17 @@ def load_demonstration(file_stem: str) -> tuple[dict[str, np.ndarray], DemoAnaly
     analysis = DemoAnalysis.from_dict(raw_meta)
     keyframes = list(raw_meta.get("keyframes_b64", []))
     return data, analysis, keyframes
+
+
+def load_demo_keyframe_notes(file_stem: str) -> list[str]:
+    meta_path = AI_DEMOS_DIR / f"{file_stem}.json"
+    if not meta_path.exists():
+        return []
+    try:
+        raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        return list(raw.get("keyframe_notes", []))
+    except Exception:
+        return []
 
 
 def delete_demonstration(file_stem: str) -> None:
@@ -450,6 +476,7 @@ class GameplayRecorder:
         clicks_list: list[tuple[float, float]] = []
         has_click_list: list[int] = []
         keyframes_b64: list[str] = []
+        keyframe_notes: list[str] = []
 
         interval = 1.0 / float(self._fps)
         t_start = time.perf_counter()
@@ -461,15 +488,12 @@ class GameplayRecorder:
                     self._stop_event.wait(0.15)
                     continue
 
-                want_keyframe = len(frames_list) % max(1, self._fps * 4) == 0 and len(keyframes_b64) < 4
+                want_keyframe = len(frames_list) % max(1, self._fps * 3) == 0 and len(keyframes_b64) < 6
                 try:
                     frame, _win, pil_kf = capture_roblox_frame(sct, return_pil=want_keyframe)
                 except Exception:
                     self._stop_event.wait(interval)
                     continue
-
-                if pil_kf is not None:
-                    keyframes_b64.append(encode_image_b64(pil_kf, quality=72))
 
                 vec = np.zeros((NUM_ACTIONS,), dtype=np.float32)
                 with self._lock:
@@ -483,6 +507,15 @@ class GameplayRecorder:
                     idx = ACTION_INDEX.get(act)
                     if idx is not None:
                         vec[idx] = 1.0
+
+                if pil_kf is not None:
+                    keyframes_b64.append(encode_image_b64(pil_kf, quality=78))
+                    elapsed_now = round(time.perf_counter() - t_start, 1)
+                    act_list = sorted(active) if active else ["idle"]
+                    click_note = f", clicked ({cxy[0]:.2f}, {cxy[1]:.2f})" if clicked else ""
+                    keyframe_notes.append(
+                        f"Frame {len(keyframes_b64)} (t={elapsed_now}s): inputs={act_list}{click_note}"
+                    )
 
                 frames_list.append(frame)
                 actions_list.append(vec)
@@ -529,6 +562,7 @@ class GameplayRecorder:
             goal_targets,
             analysis,
             keyframes_b64=keyframes_b64,
+            keyframe_notes=keyframe_notes,
         )
         if self._on_finished:
             try:

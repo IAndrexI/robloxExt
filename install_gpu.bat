@@ -8,8 +8,8 @@ if not exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\pip.exe" install -r requirements.txt
 )
 
-echo Installing PyTorch with NVIDIA CUDA 12.8 GPU support...
+echo Installing PyTorch CUDA 12.8 + Hugging Face Qwen3-VL GPU stack...
 ".venv\Scripts\pip.exe" install -r requirements-gpu.txt
 echo.
-".venv\Scripts\python.exe" -c "import torch; print('PyTorch:', torch.__version__, '| CUDA available:', torch.cuda.is_available(), '| GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'None')"
+".venv\Scripts\python.exe" -c "import torch, transformers, bitsandbytes; print('PyTorch:', torch.__version__, '| CUDA:', torch.cuda.is_available(), '| GPU:', torch.cuda.get_device_name(0) if torch.cuda.is_available() else 'None', '| transformers:', transformers.__version__, '| bnb:', bitsandbytes.__version__)"
 pause

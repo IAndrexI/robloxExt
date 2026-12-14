@@ -1,5 +1,12 @@
-# Optional NVIDIA CUDA GPU acceleration for BloxBar AI Gameplay Agent
+# Optional NVIDIA CUDA GPU acceleration + Hugging Face Qwen3-VL for ProtuBlox AI Agent
 # Install with:
 #   .venv\Scripts\pip.exe install -r requirements-gpu.txt
 --extra-index-url https://download.pytorch.org/whl/cu128
 torch
+torchvision
+transformers>=4.52.0
+accelerate>=1.0.0
+bitsandbytes>=0.45.0
+qwen-vl-utils>=0.0.10
+huggingface_hub>=0.30.0
+safetensors>=0.4.5

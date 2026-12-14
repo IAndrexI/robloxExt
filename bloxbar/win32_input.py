@@ -448,6 +448,15 @@ def get_foreground_hwnd() -> int:
     return int(user32.GetForegroundWindow() or 0)
 
 
+def get_foreground_pid() -> int:
+    hwnd = user32.GetForegroundWindow()
+    if not hwnd:
+        return 0
+    pid = wt.DWORD(0)
+    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value)
+
+
 def is_roblox_foreground() -> bool:
     """Return True if the Roblox Player client is currently the foreground window."""
     hwnd = user32.GetForegroundWindow()

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
@@ -426,51 +428,34 @@ class ProtuBloxOverlay(QWidget):
         self._update_window_size()
 
     def _is_self_foreground(self) -> bool:
-        fg = win32_input.get_foreground_hwnd()
-        if not fg:
-            return False
-        return fg == int(self.winId()) or self.isActiveWindow()
+        return win32_input.get_foreground_pid() == os.getpid() or self.isActiveWindow()
 
     def _sync_dock_position(self, force_default: bool = False) -> None:
         if self._drag_pos is not None:
             return
 
         win = win32_input.find_roblox_window()
+        roblox_running = process_lifecycle.is_roblox_running()
 
-        # Always keep the overlay present (never vanish completely!)
-        if not self.isVisible():
-            self.show()
-
-        # Optional: shrink cleanly to the tiny mini peek tab when Roblox is unfocused
-        if self.store.settings.only_show_over_roblox and not self._minimized_to_peek:
-            if win is not None:
-                roblox_active = win32_input.is_roblox_foreground() or self._is_self_foreground()
-                if not roblox_active and not self._auto_peeked:
-                    self._auto_peeked = True
-                    self._expanded = False
-                    self.drawer.hide()
-                    self.top_bar.hide()
-                    self.mini_bar.show()
-                    self.expand_btn.setText("Menu")
-                    self._update_window_size()
-                elif roblox_active and self._auto_peeked:
-                    self._auto_peeked = False
-                    self.mini_bar.hide()
-                    self.top_bar.show()
-                    self._update_window_size()
-            elif process_lifecycle.is_roblox_running() and not self._auto_peeked:
-                self._auto_peeked = True
-                self._expanded = False
-                self.drawer.hide()
-                self.top_bar.hide()
-                self.mini_bar.show()
-                self._update_window_size()
-        elif not self.store.settings.only_show_over_roblox and self._auto_peeked:
-            self._auto_peeked = False
-            if not self._minimized_to_peek:
-                self.mini_bar.hide()
-                self.top_bar.show()
-                self._update_window_size()
+        # Bind strictly to Roblox: hide whenever Roblox is minimized or tabbed out,
+        # and stay always present (bar or mini Open tab) whenever tabbed into Roblox!
+        if self.store.settings.only_show_over_roblox and roblox_running:
+            if win is None:
+                # Roblox is minimized -> hide completely
+                if self.isVisible():
+                    self.hide()
+                return
+            tabbed_in = win32_input.is_roblox_foreground() or self._is_self_foreground()
+            if not tabbed_in:
+                if self.isVisible():
+                    self.hide()
+                return
+            if not self.isVisible():
+                self.show()
+                self.raise_()
+        else:
+            if not self.isVisible():
+                self.show()
 
         if self.store.settings.dock_to_roblox and not self._user_dragged and win is not None:
             # Convert Win32 physical pixels to Qt logical coordinates using the screen's DPI scale

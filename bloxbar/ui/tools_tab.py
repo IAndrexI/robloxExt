@@ -181,7 +181,7 @@ class ToolsTab(QWidget):
         self.dock_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.dock_chk)
 
-        self.roblox_only_vis_chk = QCheckBox("Shrink to mini tab when Roblox is unfocused")
+        self.roblox_only_vis_chk = QCheckBox("Bind to Roblox (hide when minimized or tabbed out)")
         self.roblox_only_vis_chk.setChecked(s.only_show_over_roblox)
         self.roblox_only_vis_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.roblox_only_vis_chk)

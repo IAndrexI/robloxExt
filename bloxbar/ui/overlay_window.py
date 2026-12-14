@@ -405,8 +405,16 @@ class ProtuBloxOverlay(QWidget):
                 return
 
         if self.store.settings.dock_to_roblox and not self._user_dragged and win is not None:
-            x = win.left + max(0, (win.width - self.width()) // 2)
-            y = max(0, win.top + 3)
+            # Convert Win32 physical pixels to Qt logical coordinates using the screen's DPI scale
+            scr = self.screen() or QApplication.primaryScreen()
+            dpr = scr.devicePixelRatio() if scr else 1.0
+            dpr = dpr if dpr > 0 else 1.0
+            log_left = int(round(win.left / dpr))
+            log_top = int(round(win.top / dpr))
+            log_width = int(round(win.width / dpr))
+
+            x = log_left + max(0, (log_width - self.width()) // 2)
+            y = max(0, log_top + 3)
             if self.x() != x or self.y() != y:
                 self.move(x, y)
             return

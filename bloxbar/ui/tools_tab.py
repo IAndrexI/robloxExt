@@ -80,7 +80,7 @@ class ToolsTab(QWidget):
         ac_lay.setSpacing(6)
 
         ac_hdr = QHBoxLayout()
-        t1 = QLabel("⚡ Auto-Clicker")
+        t1 = QLabel("Auto-Clicker")
         t1.setObjectName("SectionTitle")
         ac_hdr.addWidget(t1)
         ac_hdr.addStretch(1)
@@ -130,7 +130,7 @@ class ToolsTab(QWidget):
         afk_lay.setSpacing(6)
 
         afk_hdr = QHBoxLayout()
-        t2 = QLabel("🌙 Anti-AFK Guard")
+        t2 = QLabel("Anti-AFK Guard")
         t2.setObjectName("SectionTitle")
         afk_hdr.addWidget(t2)
         afk_hdr.addStretch(1)
@@ -172,23 +172,28 @@ class ToolsTab(QWidget):
         ov_lay.setContentsMargins(10, 8, 10, 8)
         ov_lay.setSpacing(6)
 
-        t3 = QLabel("⚙ Overlay & Hotkeys")
+        t3 = QLabel("ProtuBlox & Roblox Attachment")
         t3.setObjectName("SectionTitle")
         ov_lay.addWidget(t3)
 
-        self.dock_chk = QCheckBox("Snap bar to top of Roblox window")
+        self.dock_chk = QCheckBox("Attach bar to top of Roblox client window")
         self.dock_chk.setChecked(s.dock_to_roblox)
         self.dock_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.dock_chk)
 
-        self.autolaunch_chk = QCheckBox("Auto-launch BloxBar whenever Roblox starts")
+        self.roblox_only_vis_chk = QCheckBox("Only show bar while Roblox is active (native HUD mode)")
+        self.roblox_only_vis_chk.setChecked(s.only_show_over_roblox)
+        self.roblox_only_vis_chk.toggled.connect(self._on_overlay_opts_changed)
+        ov_lay.addWidget(self.roblox_only_vis_chk)
+
+        self.autolaunch_chk = QCheckBox("Auto-launch ProtuBlox whenever Roblox starts")
         self.autolaunch_chk.setChecked(
             s.auto_launch_with_roblox or process_lifecycle.get_autolaunch_registered()
         )
         self.autolaunch_chk.toggled.connect(self._on_autolaunch_toggled)
         ov_lay.addWidget(self.autolaunch_chk)
 
-        self.autoclose_chk = QCheckBox("Auto-close BloxBar when Roblox closes")
+        self.autoclose_chk = QCheckBox("Auto-close ProtuBlox when Roblox closes")
         self.autoclose_chk.setChecked(s.auto_close_with_roblox)
         self.autoclose_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.autoclose_chk)
@@ -272,6 +277,7 @@ class ToolsTab(QWidget):
     def _on_overlay_opts_changed(self) -> None:
         s = self.store.settings
         s.dock_to_roblox = self.dock_chk.isChecked()
+        s.only_show_over_roblox = self.roblox_only_vis_chk.isChecked()
         s.auto_close_with_roblox = self.autoclose_chk.isChecked()
         s.auto_search_codes = self.autosearch_chk.isChecked()
         s.autotype_press_enter = self.enter_chk.isChecked()

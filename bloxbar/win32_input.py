@@ -9,6 +9,12 @@ from dataclasses import dataclass
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+try:
+    dwmapi = ctypes.WinDLL("dwmapi", use_last_error=True)
+except OSError:
+    dwmapi = None
+
+DWMWA_EXTENDED_FRAME_BOUNDS = 9
 
 # Input types
 INPUT_MOUSE = 0
@@ -396,31 +402,50 @@ def _is_roblox_hwnd(hwnd: int) -> bool:
     return False
 
 
+def _get_visible_window_rect(hwnd: int) -> wt.RECT | None:
+    rect = wt.RECT()
+    if dwmapi is not None:
+        hr = dwmapi.DwmGetWindowAttribute(
+            wt.HWND(hwnd),
+            wt.DWORD(DWMWA_EXTENDED_FRAME_BOUNDS),
+            ctypes.byref(rect),
+            ctypes.sizeof(rect),
+        )
+        if hr == 0 and (rect.right - rect.left) >= 200 and (rect.bottom - rect.top) >= 150:
+            return rect
+    if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return rect
+    return None
+
+
 def find_roblox_window() -> WindowRect | None:
-    """Locate the main visible Roblox Player window and return its screen bounds."""
+    """Locate the main visible Roblox Player window and return its visible screen bounds."""
     found: list[WindowRect] = []
 
     @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
     def _enum_cb(hwnd: int, _lparam: int) -> bool:
         if _is_roblox_hwnd(hwnd):
-            rect = wt.RECT()
-            if user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-                if (rect.right - rect.left) >= 200 and (rect.bottom - rect.top) >= 150:
-                    found.append(
-                        WindowRect(
-                            hwnd=hwnd,
-                            left=rect.left,
-                            top=rect.top,
-                            right=rect.right,
-                            bottom=rect.bottom,
-                            title=_get_window_title(hwnd),
-                        )
+            rect = _get_visible_window_rect(hwnd)
+            if rect and (rect.right - rect.left) >= 200 and (rect.bottom - rect.top) >= 150:
+                found.append(
+                    WindowRect(
+                        hwnd=hwnd,
+                        left=rect.left,
+                        top=rect.top,
+                        right=rect.right,
+                        bottom=rect.bottom,
+                        title=_get_window_title(hwnd),
                     )
-                    return False
+                )
+                return False
         return True
 
     user32.EnumWindows(_enum_cb, 0)
     return found[0] if found else None
+
+
+def get_foreground_hwnd() -> int:
+    return int(user32.GetForegroundWindow() or 0)
 
 
 def is_roblox_foreground() -> bool:
@@ -429,6 +454,10 @@ def is_roblox_foreground() -> bool:
     if not hwnd:
         return False
     return _is_roblox_hwnd(hwnd)
+
+
+def is_hwnd_minimized(hwnd: int) -> bool:
+    return bool(hwnd and user32.IsIconic(hwnd))
 
 
 def focus_roblox_window() -> bool:

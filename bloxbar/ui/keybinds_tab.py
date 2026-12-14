@@ -39,6 +39,7 @@ def format_key_label(token: str) -> str:
 class KeybindsTab(QWidget):
     """Add, toggle, and delete custom keybindings and key remaps."""
 
+    binds_count_changed = Signal(int)
     _captured_trigger = Signal(str)
     _captured_target = Signal(str)
 
@@ -99,7 +100,7 @@ class KeybindsTab(QWidget):
         self.roblox_only_chk.setChecked(True)
         row2.addWidget(self.roblox_only_chk)
 
-        self.add_btn = QPushButton("+ Add")
+        self.add_btn = QPushButton("Add Bind")
         self.add_btn.setObjectName("PrimaryBtn")
         self.add_btn.clicked.connect(self._add_bind)
         row2.addWidget(self.add_btn)
@@ -211,6 +212,7 @@ class KeybindsTab(QWidget):
             empty.setObjectName("MutedLabel")
             empty.setWordWrap(True)
             self.list_layout.insertWidget(0, empty)
+            self.binds_count_changed.emit(0)
             return
 
         for kb in self.store.keybinds:
@@ -229,7 +231,7 @@ class KeybindsTab(QWidget):
             trig_lbl.setObjectName("CodeText")
             row.addWidget(trig_lbl)
 
-            arrow = QLabel("→")
+            arrow = QLabel("->")
             arrow.setObjectName("MutedLabel")
             row.addWidget(arrow)
 
@@ -248,13 +250,13 @@ class KeybindsTab(QWidget):
                 scope_lbl.setObjectName("NewBadge")
                 row.addWidget(scope_lbl)
 
-            del_btn = QPushButton("✕")
+            del_btn = QPushButton("Remove")
             del_btn.setObjectName("CloseBtn")
-            del_btn.setFixedWidth(24)
             del_btn.clicked.connect(lambda _c=False, bind_id=kb.id: self._delete_bind(bind_id))
             row.addWidget(del_btn)
 
             self.list_layout.insertWidget(self.list_layout.count() - 1, card)
+        self.binds_count_changed.emit(len(self.store.keybinds))
 
     def _toggle_bind(self, bind_id: str, enabled: bool) -> None:
         for kb in self.store.keybinds:

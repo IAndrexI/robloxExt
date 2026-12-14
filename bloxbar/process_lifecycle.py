@@ -18,11 +18,12 @@ SYNCHRONIZE = 0x00100000
 EVENT_MODIFY_STATE = 0x0002
 WAIT_OBJECT_0 = 0x00000000
 
-OVERLAY_MUTEX_NAME = "Local\\BloxBarOverlayMutex_v1"
-DAEMON_MUTEX_NAME = "Local\\BloxBarWatcherDaemonMutex_v1"
-DAEMON_STOP_EVENT_NAME = "Local\\BloxBarWatcherStopEvent_v1"
+OVERLAY_MUTEX_NAME = "Local\\ProtuBloxOverlayMutex_v1"
+DAEMON_MUTEX_NAME = "Local\\ProtuBloxWatcherDaemonMutex_v1"
+DAEMON_STOP_EVENT_NAME = "Local\\ProtuBloxWatcherStopEvent_v1"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
-RUN_REG_VALUE = "BloxBarRobloxWatcher"
+RUN_REG_VALUE = "ProtuBloxRobloxWatcher"
+LEGACY_RUN_REG_VALUE = "BloxBarRobloxWatcher"
 
 ROBLOX_PROCESS_NAMES = {
     "robloxplayerbeta.exe",
@@ -183,7 +184,7 @@ def stop_watcher_daemon() -> None:
 
 
 def set_autolaunch_enabled(enabled: bool) -> bool:
-    """Enable or disable auto-launching BloxBar whenever Roblox starts."""
+    """Enable or disable auto-launching ProtuBlox whenever Roblox starts."""
     pyw = _get_pythonw_executable()
     script = _get_project_root() / "bloxbar" / "roblox_launcher_daemon.py"
     cmd = f'"{pyw}" "{script}"'
@@ -191,6 +192,11 @@ def set_autolaunch_enabled(enabled: bool) -> bool:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE
         ) as key:
+            # Clean up legacy value name if present
+            try:
+                winreg.DeleteValue(key, LEGACY_RUN_REG_VALUE)
+            except FileNotFoundError:
+                pass
             if enabled:
                 winreg.SetValueEx(key, RUN_REG_VALUE, 0, winreg.REG_SZ, cmd)
             else:

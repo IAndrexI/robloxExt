@@ -63,7 +63,7 @@ class MacrosTab(QWidget):
         self.name_input.setPlaceholderText("New macro name (e.g. Auto Farm)")
         row1.addWidget(self.name_input, 1)
 
-        self.rec_btn = QPushButton("● Record")
+        self.rec_btn = QPushButton("Record")
         self.rec_btn.setObjectName("DangerBtn")
         self.rec_btn.clicked.connect(self._toggle_record)
         row1.addWidget(self.rec_btn)
@@ -74,7 +74,7 @@ class MacrosTab(QWidget):
         self.mouse_move_chk.setToolTip("Off = records keystrokes + clicks only (cleaner for most games)")
         row2.addWidget(self.mouse_move_chk)
         row2.addStretch(1)
-        self.rec_status_lbl = QLabel("Ready • Press F8 to Emergency Stop")
+        self.rec_status_lbl = QLabel("Ready | Press F8 to Stop All")
         self.rec_status_lbl.setObjectName("MutedLabel")
         row2.addWidget(self.rec_status_lbl)
         rec_lay.addLayout(row2)
@@ -108,7 +108,7 @@ class MacrosTab(QWidget):
         opts_row.addWidget(self.speed_spin)
 
         opts_row.addSpacing(8)
-        opts_row.addWidget(QLabel("Loops (0 = ∞):"))
+        opts_row.addWidget(QLabel("Loops (0 = Forever):"))
         self.loop_spin = QSpinBox()
         self.loop_spin.setRange(0, 999)
         self.loop_spin.setValue(1)
@@ -118,7 +118,7 @@ class MacrosTab(QWidget):
         ctrl_lay.addLayout(opts_row)
 
         btn_row = QHBoxLayout()
-        self.play_btn = QPushButton("▶ Play Selected")
+        self.play_btn = QPushButton("Play Macro")
         self.play_btn.setObjectName("SuccessBtn")
         self.play_btn.clicked.connect(self._toggle_play)
         btn_row.addWidget(self.play_btn, 1)
@@ -136,9 +136,9 @@ class MacrosTab(QWidget):
         self.macro_list.clear()
         for name, m in self.store.macros.items():
             total_dur = sum(float(e.get("delay", 0.0)) for e in m.events)
-            loop_txt = "∞" if m.loop_count == 0 else f"{m.loop_count}x"
+            loop_txt = "Forever" if m.loop_count == 0 else f"{m.loop_count}x"
             item = QListWidgetItem(
-                f"{name}   •   {len(m.events)} steps ({total_dur:.1f}s)   •   {m.speed:.2g}x / {loop_txt}"
+                f"{name}  |  {len(m.events)} steps ({total_dur:.1f}s)  |  {m.speed:.2g}x / {loop_txt}"
             )
             item.setData(256, name)
             self.macro_list.addItem(item)
@@ -229,28 +229,28 @@ class MacrosTab(QWidget):
 
     def _update_record_count(self, count: int) -> None:
         if self.engine.is_recording:
-            self.rec_status_lbl.setText(f"● Recording... {count} steps (click Stop or press F8)")
+            self.rec_status_lbl.setText(f"Recording: {count} steps (click Stop or press F8)")
 
     def _apply_engine_state(self, status: str) -> None:
         if status == "recording":
-            self.rec_btn.setText("■ Stop Rec")
+            self.rec_btn.setText("Stop Rec")
             self.play_btn.setEnabled(False)
-            self.rec_status_lbl.setText("● Recording... perform actions in Roblox")
+            self.rec_status_lbl.setText("Recording... perform actions in Roblox")
         elif status.startswith("playing:"):
             name = status.split(":", 1)[1]
-            self.rec_btn.setText("● Record")
-            self.play_btn.setText(f"■ Stop ({name})")
+            self.rec_btn.setText("Record")
+            self.play_btn.setText(f"Stop ({name})")
             self.play_btn.setObjectName("DangerBtn")
             self.play_btn.style().unpolish(self.play_btn)
             self.play_btn.style().polish(self.play_btn)
-            self.rec_status_lbl.setText(f"▶ Running '{name}' • Press F8 to stop")
+            self.rec_status_lbl.setText(f"Running '{name}' | Press F8 to stop")
         else:
-            self.rec_btn.setText("● Record")
-            self.play_btn.setText("▶ Play Selected")
+            self.rec_btn.setText("Record")
+            self.play_btn.setText("Play Macro")
             self.play_btn.setObjectName("SuccessBtn")
             self.play_btn.style().unpolish(self.play_btn)
             self.play_btn.style().polish(self.play_btn)
             self.play_btn.setEnabled(self._selected_macro_name() is not None)
             self.rec_status_lbl.setText(
-                f"Ready • Press {self.store.settings.emergency_stop_key.upper()} to Emergency Stop"
+                f"Ready | Press {self.store.settings.emergency_stop_key.upper()} to Stop All"
             )

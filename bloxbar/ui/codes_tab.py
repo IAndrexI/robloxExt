@@ -155,9 +155,8 @@ class CodesTab(QWidget):
         self.search_btn.clicked.connect(self._on_manual_search)
         search_row.addWidget(self.search_btn)
 
-        self.refresh_btn = QPushButton("↻")
+        self.refresh_btn = QPushButton("Refresh")
         self.refresh_btn.setToolTip("Force refresh codes")
-        self.refresh_btn.setFixedWidth(30)
         self.refresh_btn.clicked.connect(self._on_force_refresh)
         search_row.addWidget(self.refresh_btn)
 
@@ -169,7 +168,7 @@ class CodesTab(QWidget):
         self.status_lbl.setWordWrap(True)
         root.addWidget(self.status_lbl)
 
-        # Scrollable code cards
+        # Scrollable code cards (hidden when 0 codes so the drawer stays compact)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -179,6 +178,7 @@ class CodesTab(QWidget):
         self.cards_layout.setSpacing(6)
         self.cards_layout.addStretch(1)
         self.scroll.setWidget(self.cards_container)
+        self.scroll.hide()
         root.addWidget(self.scroll, 1)
 
         # Footer source links
@@ -255,14 +255,16 @@ class CodesTab(QWidget):
         self.codes_count_changed.emit(count)
 
         if count == 0:
+            self.scroll.hide()
             self.status_lbl.setText(
-                f"No active codes extracted for \"{result.game_name}\". "
-                "This game may not have codes, or check the web links below."
+                f"No active codes found for \"{result.game_name}\". "
+                "Try another game name above or check back later."
             )
         else:
+            self.scroll.show()
             self.status_lbl.setText(
                 f"Found {count} active code{'s' if count != 1 else ''} for {result.game_name} "
-                "(click the code box in Roblox before using Auto-Type)."
+                "(click the code input box in Roblox before pressing Auto-Type)."
             )
 
         for c in result.codes:

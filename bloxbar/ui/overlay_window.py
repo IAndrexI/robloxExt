@@ -1,9 +1,9 @@
-"""Main frameless always-on-top expandable menu anchored to the top of Roblox."""
+"""Main frameless ProtuBlox overlay tightly attached to the top of the Roblox client."""
 
 from __future__ import annotations
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -43,13 +43,13 @@ def _make_tray_icon() -> QIcon:
     p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(2, 2, 28, 28, 8, 8)
     p.setBrush(QColor("#38BDF8"))
-    p.drawRoundedRect(8, 10, 16, 12, 4, 4)
+    p.drawRoundedRect(7, 9, 18, 14, 4, 4)
     p.end()
     return QIcon(pix)
 
 
-class BloxBarOverlay(QWidget):
-    """Small expandable top-bar menu docked over the Roblox Player window."""
+class ProtuBloxOverlay(QWidget):
+    """Expandable top-bar HUD tightly attached to the Roblox Player client."""
 
     _sig_game_joined = Signal(object)
     _sig_toggle_overlay = Signal()
@@ -58,10 +58,8 @@ class BloxBarOverlay(QWidget):
     _sig_antiafk_state = Signal(bool)
     _sig_macro_state = Signal(str)
 
-    COLLAPSED_WIDTH = 468
+    BAR_WIDTH = 660
     COLLAPSED_HEIGHT = 38
-    EXPANDED_WIDTH = 520
-    EXPANDED_HEIGHT = 480
 
     def __init__(self, auto_launched: bool = False) -> None:
         super().__init__()
@@ -71,8 +69,11 @@ class BloxBarOverlay(QWidget):
         self._roblox_seen_running = auto_launched or process_lifecycle.is_roblox_running()
         self._roblox_absent_ticks = 0
         self._expanded = False
+        self._manually_hidden = False
         self._drag_pos: QPoint | None = None
         self._user_dragged = False
+        self._codes_count = 0
+        self._binds_count = len(self.store.keybinds)
 
         # Engines
         self.macro_engine = MacroEngine(
@@ -118,7 +119,7 @@ class BloxBarOverlay(QWidget):
             on_state_changed=lambda running: self.ai_tab.handle_agent_state(running),
         )
 
-        # Connect thread-safe signals
+        # Thread-safe signal bridges
         self._sig_game_joined.connect(self._handle_game_joined)
         self._sig_toggle_overlay.connect(self.toggle_expanded)
         self._sig_emergency_stop.connect(self.emergency_stop_all)
@@ -136,25 +137,28 @@ class BloxBarOverlay(QWidget):
         if self.store.settings.antiafk_enabled:
             self.antiafk.start()
 
-        # Track Roblox window position smoothly to stay pinned on top of its tab/bar
+        # Register & keep auto-launch watcher alive when enabled
+        if self.store.settings.auto_launch_with_roblox:
+            if not process_lifecycle.get_autolaunch_registered():
+                process_lifecycle.set_autolaunch_enabled(True)
+            else:
+                process_lifecycle.start_watcher_daemon()
+
+        # Smooth 40ms (25 FPS) Roblox window attachment & visibility tracker
         self._dock_timer = QTimer(self)
-        self._dock_timer.setInterval(250)
+        self._dock_timer.setInterval(40)
         self._dock_timer.timeout.connect(self._sync_dock_position)
         self._dock_timer.start()
         self._sync_dock_position(force_default=True)
 
-        # Auto-close timer when Roblox exits (survives short game teleports with 6s grace)
+        # Auto-close timer when Roblox exits (6s grace survives server hops)
         self._lifecycle_timer = QTimer(self)
         self._lifecycle_timer.setInterval(2000)
         self._lifecycle_timer.timeout.connect(self._check_roblox_lifecycle)
         self._lifecycle_timer.start()
 
-        # Keep background watcher alive if auto-launch is enabled
-        if self.store.settings.auto_launch_with_roblox:
-            process_lifecycle.start_watcher_daemon()
-
     def _setup_window(self) -> None:
-        self.setWindowTitle("BloxBar")
+        self.setWindowTitle("ProtuBlox")
         self.setWindowFlags(
             Qt.WindowType.FramelessWindowHint
             | Qt.WindowType.WindowStaysOnTopHint
@@ -174,7 +178,7 @@ class BloxBarOverlay(QWidget):
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
 
-        # --- Compact Top Pill Bar (always visible) ---
+        # --- Compact Top Pill Bar (clean text controls, no emojis) ---
         self.top_bar = QFrame()
         self.top_bar.setObjectName("TopPillBar")
         self.top_bar.setFixedHeight(self.COLLAPSED_HEIGHT)
@@ -184,59 +188,65 @@ class BloxBarOverlay(QWidget):
         bar_lay.setContentsMargins(10, 4, 8, 4)
         bar_lay.setSpacing(6)
 
-        self.brand_lbl = QLabel("◆ BloxBar")
+        self.brand_lbl = QLabel("ProtuBlox")
         self.brand_lbl.setObjectName("BrandLabel")
         self.brand_lbl.setCursor(Qt.CursorShape.OpenHandCursor)
         bar_lay.addWidget(self.brand_lbl)
 
-        self.game_badge = QLabel("Waiting for Roblox...")
+        self.game_badge = QLabel("Waiting for game...")
         self.game_badge.setObjectName("GameBadge")
-        self.game_badge.setMaximumWidth(155)
+        self.game_badge.setMaximumWidth(158)
         bar_lay.addWidget(self.game_badge)
 
         self.codes_pill_btn = QPushButton("Codes")
         self.codes_pill_btn.setObjectName("CodesPillBtn")
-        self.codes_pill_btn.setFixedHeight(24)
+        self.codes_pill_btn.setFixedHeight(25)
         self.codes_pill_btn.setToolTip("Open Codes tab")
         self.codes_pill_btn.clicked.connect(lambda: self.open_tab(0))
         bar_lay.addWidget(self.codes_pill_btn)
 
         bar_lay.addStretch(1)
 
-        self.quick_ac_btn = QPushButton("⚡")
+        self.quick_ac_btn = QPushButton("Click")
         self.quick_ac_btn.setObjectName("IconBtn")
+        self.quick_ac_btn.setFixedHeight(25)
         self.quick_ac_btn.setToolTip("Toggle Auto-Clicker (F6)")
         self.quick_ac_btn.clicked.connect(lambda: self.autoclicker.toggle())
         bar_lay.addWidget(self.quick_ac_btn)
 
-        self.quick_afk_btn = QPushButton("🌙")
+        self.quick_afk_btn = QPushButton("AFK")
         self.quick_afk_btn.setObjectName("IconBtn")
+        self.quick_afk_btn.setFixedHeight(25)
         self.quick_afk_btn.setToolTip("Toggle Anti-AFK")
         self.quick_afk_btn.clicked.connect(lambda: self.antiafk.toggle())
         bar_lay.addWidget(self.quick_afk_btn)
 
-        self.quick_macro_btn = QPushButton("●")
+        self.quick_macro_btn = QPushButton("Macro")
         self.quick_macro_btn.setObjectName("IconBtn")
+        self.quick_macro_btn.setFixedHeight(25)
         self.quick_macro_btn.setToolTip("Open Macros tab")
         self.quick_macro_btn.clicked.connect(lambda: self.open_tab(1))
         bar_lay.addWidget(self.quick_macro_btn)
 
-        self.quick_ai_btn = QPushButton("🤖")
+        self.quick_ai_btn = QPushButton("AI")
         self.quick_ai_btn.setObjectName("IconBtn")
-        self.quick_ai_btn.setToolTip("Open AI Gameplay Agent tab")
+        self.quick_ai_btn.setFixedHeight(25)
+        self.quick_ai_btn.setToolTip("Open AI Agent tab")
         self.quick_ai_btn.clicked.connect(lambda: self.open_tab(3))
         bar_lay.addWidget(self.quick_ai_btn)
 
-        self.expand_btn = QPushButton("▾")
-        self.expand_btn.setObjectName("IconBtn")
-        self.expand_btn.setToolTip("Expand / Collapse menu (F9)")
+        self.expand_btn = QPushButton("Menu")
+        self.expand_btn.setObjectName("PrimaryBtn")
+        self.expand_btn.setFixedHeight(25)
+        self.expand_btn.setToolTip("Expand / Collapse ProtuBlox menu (F9)")
         self.expand_btn.clicked.connect(self.toggle_expanded)
         bar_lay.addWidget(self.expand_btn)
 
-        self.close_btn = QPushButton("×")
+        self.close_btn = QPushButton("Hide")
         self.close_btn.setObjectName("CloseBtn")
-        self.close_btn.setToolTip("Hide to system tray (right-click tray icon to quit)")
-        self.close_btn.clicked.connect(self.hide)
+        self.close_btn.setFixedHeight(25)
+        self.close_btn.setToolTip("Hide to system tray (press F9 or click tray icon to show)")
+        self.close_btn.clicked.connect(self._manual_hide)
         bar_lay.addWidget(self.close_btn)
 
         root_lay.addWidget(self.top_bar)
@@ -258,27 +268,29 @@ class BloxBarOverlay(QWidget):
 
         self.codes_tab.codes_count_changed.connect(self._update_codes_badge)
         self.macros_tab.macros_updated.connect(self.keybinds_tab.refresh_macros_dropdown)
+        self.keybinds_tab.binds_count_changed.connect(self._update_binds_count)
         self.ai_tab.ai_activity_changed.connect(self._handle_ai_activity)
         self.tools_tab.settings_changed.connect(self._apply_settings)
+        self.tabs.currentChanged.connect(lambda _idx: self._update_window_size())
 
-        self.tabs.addTab(self.codes_tab, "🎁 Codes")
-        self.tabs.addTab(self.macros_tab, "🎬 Macros")
-        self.tabs.addTab(self.keybinds_tab, "⌨ Keybinds")
-        self.tabs.addTab(self.ai_tab, "🤖 AI")
-        self.tabs.addTab(self.tools_tab, "⚙ Tools")
+        self.tabs.addTab(self.codes_tab, "Codes")
+        self.tabs.addTab(self.macros_tab, "Macros")
+        self.tabs.addTab(self.keybinds_tab, "Keybinds")
+        self.tabs.addTab(self.ai_tab, "AI Agent")
+        self.tabs.addTab(self.tools_tab, "Settings")
 
         drawer_lay.addWidget(self.tabs)
         self.drawer.hide()
         root_lay.addWidget(self.drawer, 1)
 
         outer.addWidget(self.root_frame)
-        self.setFixedSize(self.COLLAPSED_WIDTH, self.COLLAPSED_HEIGHT)
+        self.setFixedSize(self.BAR_WIDTH, self.COLLAPSED_HEIGHT)
 
     def _setup_tray(self) -> None:
         self.tray = QSystemTrayIcon(_make_tray_icon(), self)
-        self.tray.setToolTip("BloxBar — Roblox Codes, Macros & Keybinds")
+        self.tray.setToolTip("ProtuBlox — Roblox Codes, Macros, Keybinds & AI")
         menu = QMenu()
-        show_act = QAction("Show / Toggle Bar", self)
+        show_act = QAction("Show / Toggle ProtuBlox", self)
         show_act.triggered.connect(self._tray_show)
         menu.addAction(show_act)
 
@@ -287,7 +299,7 @@ class BloxBarOverlay(QWidget):
         menu.addAction(stop_act)
 
         menu.addSeparator()
-        quit_act = QAction("Quit BloxBar", self)
+        quit_act = QAction("Quit ProtuBlox", self)
         quit_act.triggered.connect(self.shutdown_and_quit)
         menu.addAction(quit_act)
 
@@ -299,21 +311,57 @@ class BloxBarOverlay(QWidget):
         )
         self.tray.show()
 
+    def _manual_hide(self) -> None:
+        self._manually_hidden = True
+        self.hide()
+
     def _tray_show(self) -> None:
+        self._manually_hidden = False
         self.show()
         self.raise_()
 
     def open_tab(self, index: int) -> None:
+        self._manually_hidden = False
+        if not self.isVisible():
+            self.show()
         self.tabs.setCurrentIndex(index)
         if not self._expanded:
             self.set_expanded(True)
+        else:
+            self._update_window_size()
 
     def toggle_expanded(self) -> None:
         if not self.isVisible():
+            self._manually_hidden = False
             self.show()
             self.raise_()
             return
         self.set_expanded(not self._expanded)
+
+    def _compute_expanded_height(self) -> int:
+        idx = self.tabs.currentIndex()
+        if idx == 0:  # Codes tab: stay compact when no codes (or few codes) are present
+            if self._codes_count <= 0:
+                return 178
+            return min(460, 172 + self._codes_count * 72)
+        if idx == 1:  # Macros
+            return 415
+        if idx == 2:  # Keybinds
+            if self._binds_count <= 0:
+                return 255
+            return min(410, 235 + self._binds_count * 44)
+        if idx == 3:  # AI Agent
+            return 470
+        return 450  # Settings
+
+    def _update_window_size(self) -> None:
+        if not self._expanded:
+            target_h = self.COLLAPSED_HEIGHT
+        else:
+            target_h = self._compute_expanded_height()
+        if self.width() != self.BAR_WIDTH or self.height() != target_h:
+            self.setFixedSize(self.BAR_WIDTH, target_h)
+            self._sync_dock_position()
 
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
@@ -323,26 +371,46 @@ class BloxBarOverlay(QWidget):
 
         if expanded:
             self.drawer.show()
-            self.expand_btn.setText("▴")
-            self.setFixedSize(self.EXPANDED_WIDTH, self.EXPANDED_HEIGHT)
+            self.expand_btn.setText("Close")
         else:
             self.drawer.hide()
-            self.expand_btn.setText("▾")
-            self.setFixedSize(self.COLLAPSED_WIDTH, self.COLLAPSED_HEIGHT)
-        self._sync_dock_position()
+            self.expand_btn.setText("Menu")
+        self._update_window_size()
+
+    def _is_self_foreground(self) -> bool:
+        fg = win32_input.get_foreground_hwnd()
+        if not fg:
+            return False
+        return fg == int(self.winId()) or self.isActiveWindow()
 
     def _sync_dock_position(self, force_default: bool = False) -> None:
         if self._drag_pos is not None:
             return
-        if self.store.settings.dock_to_roblox and not self._user_dragged:
-            win = win32_input.find_roblox_window()
-            if win:
-                # Center neatly right along the top edge of the Roblox window
-                x = win.left + max(0, (win.width - self.width()) // 2)
-                y = max(0, win.top + 4)
-                if self.x() != x or self.y() != y:
-                    self.move(x, y)
+
+        win = win32_input.find_roblox_window()
+
+        # Native Roblox-attached visibility: only show when Roblox (or ProtuBlox) is active
+        if self.store.settings.only_show_over_roblox and not self._manually_hidden:
+            if win is not None:
+                should_show = win32_input.is_roblox_foreground() or self._is_self_foreground()
+                if should_show and not self.isVisible():
+                    self.show()
+                elif not should_show and self.isVisible():
+                    self.hide()
+                    return
+            elif process_lifecycle.is_roblox_running():
+                # Roblox is running but minimized -> hide attached HUD
+                if self.isVisible():
+                    self.hide()
                 return
+
+        if self.store.settings.dock_to_roblox and not self._user_dragged and win is not None:
+            x = win.left + max(0, (win.width - self.width()) // 2)
+            y = max(0, win.top + 3)
+            if self.x() != x or self.y() != y:
+                self.move(x, y)
+            return
+
         if force_default:
             screen = QApplication.primaryScreen()
             if screen:
@@ -358,29 +426,71 @@ class BloxBarOverlay(QWidget):
         self.setWindowOpacity(self.store.settings.opacity)
         if self.store.settings.dock_to_roblox:
             self._user_dragged = False
-            self._sync_dock_position()
+        if not self.store.settings.only_show_over_roblox and not self._manually_hidden:
+            self.show()
+        self._sync_dock_position()
 
     def _handle_game_joined(self, info: RobloxGameInfo) -> None:
-        short_name = info.name if len(info.name) <= 22 else info.name[:20] + "…"
-        self.game_badge.setText(f"🎮 {short_name}")
+        fm = QFontMetrics(self.game_badge.font())
+        elided = fm.elidedText(info.name, Qt.TextElideMode.ElideRight, 140)
+        self.game_badge.setText(elided)
         self.game_badge.setToolTip(f"{info.name} (Place {info.place_id})")
-        self.codes_pill_btn.setText("Searching…")
+        self.codes_pill_btn.setText("Searching...")
+        self._codes_count = 0
+        self._update_window_size()
         self.codes_tab.set_game(info, auto_search=self.store.settings.auto_search_codes)
         self.ai_tab.set_current_game_name(info.name)
 
+    def _update_codes_badge(self, count: int) -> None:
+        self._codes_count = count
+        self.codes_pill_btn.setText(f"Codes ({count})" if count else "No Codes")
+        self._update_window_size()
+
+    def _update_binds_count(self, count: int) -> None:
+        self._binds_count = count
+        self._update_window_size()
+
+    def _set_btn_state(self, btn: QPushButton, active: bool = False, warn: bool = False) -> None:
+        btn.setProperty("active", active)
+        btn.setProperty("warn", warn)
+        btn.style().unpolish(btn)
+        btn.style().polish(btn)
+
+    def _handle_autoclick_state(self, active: bool) -> None:
+        self.quick_ac_btn.setText("Click ON" if active else "Click")
+        self._set_btn_state(self.quick_ac_btn, active=active)
+        self.tools_tab.on_autoclick_changed(active)
+
+    def _handle_antiafk_state(self, active: bool) -> None:
+        self.quick_afk_btn.setText("AFK ON" if active else "AFK")
+        self._set_btn_state(self.quick_afk_btn, active=active)
+        self.tools_tab.on_antiafk_changed(active)
+
+    def _handle_macro_state(self, status: str) -> None:
+        self.macros_tab.on_engine_state(status)
+        if status == "recording":
+            self.quick_macro_btn.setText("REC")
+            self._set_btn_state(self.quick_macro_btn, warn=True)
+        elif status.startswith("playing:"):
+            self.quick_macro_btn.setText("Macro ON")
+            self._set_btn_state(self.quick_macro_btn, active=True)
+        else:
+            self.quick_macro_btn.setText("Macro")
+            self._set_btn_state(self.quick_macro_btn)
+
     def _handle_ai_activity(self, state: str) -> None:
         if state == "watching":
-            self.quick_ai_btn.setText("👁")
-            self._set_btn_active(self.quick_ai_btn, True)
+            self.quick_ai_btn.setText("AI REC")
+            self._set_btn_state(self.quick_ai_btn, warn=True)
         elif state == "running":
-            self.quick_ai_btn.setText("AI▶")
-            self._set_btn_active(self.quick_ai_btn, True)
+            self.quick_ai_btn.setText("AI ON")
+            self._set_btn_state(self.quick_ai_btn, active=True)
         elif state == "training":
-            self.quick_ai_btn.setText("⚡AI")
-            self._set_btn_active(self.quick_ai_btn, True)
+            self.quick_ai_btn.setText("AI GPU")
+            self._set_btn_state(self.quick_ai_btn, active=True)
         else:
-            self.quick_ai_btn.setText("🤖")
-            self._set_btn_active(self.quick_ai_btn, False)
+            self.quick_ai_btn.setText("AI")
+            self._set_btn_state(self.quick_ai_btn)
 
     def _check_roblox_lifecycle(self) -> None:
         running = process_lifecycle.is_roblox_running()
@@ -392,37 +502,8 @@ class BloxBarOverlay(QWidget):
             self.store.settings.auto_close_with_roblox or self._auto_launched
         ):
             self._roblox_absent_ticks += 1
-            # 3 ticks * 2s = 6s grace period so Roblox server hops don't close BloxBar
             if self._roblox_absent_ticks >= 3:
                 self.shutdown_and_quit()
-
-    def _update_codes_badge(self, count: int) -> None:
-        self.codes_pill_btn.setText(f"{count} Codes" if count else "No Codes")
-
-    def _set_btn_active(self, btn: QPushButton, active: bool) -> None:
-        btn.setProperty("active", active)
-        btn.style().unpolish(btn)
-        btn.style().polish(btn)
-
-    def _handle_autoclick_state(self, active: bool) -> None:
-        self._set_btn_active(self.quick_ac_btn, active)
-        self.tools_tab.on_autoclick_changed(active)
-
-    def _handle_antiafk_state(self, active: bool) -> None:
-        self._set_btn_active(self.quick_afk_btn, active)
-        self.tools_tab.on_antiafk_changed(active)
-
-    def _handle_macro_state(self, status: str) -> None:
-        self.macros_tab.on_engine_state(status)
-        if status == "recording":
-            self.quick_macro_btn.setText("REC")
-            self._set_btn_active(self.quick_macro_btn, True)
-        elif status.startswith("playing:"):
-            self.quick_macro_btn.setText("▶")
-            self._set_btn_active(self.quick_macro_btn, True)
-        else:
-            self.quick_macro_btn.setText("●")
-            self._set_btn_active(self.quick_macro_btn, False)
 
     def _toggle_macro_by_name(self, name: str) -> None:
         if self.macro_engine.is_playing and self.macro_engine.playing_name == name:
@@ -442,7 +523,6 @@ class BloxBarOverlay(QWidget):
         if self.ai_agent.is_running:
             self.ai_agent.stop()
 
-    # Dragging the top pill bar to reposition freely
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
         if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= self.COLLAPSED_HEIGHT:
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
@@ -484,3 +564,7 @@ class BloxBarOverlay(QWidget):
         self.watcher.stop()
         self.tray.hide()
         QApplication.quit()
+
+
+# Backwards-compatible alias
+BloxBarOverlay = ProtuBloxOverlay

@@ -1,3 +1,3 @@
-"""BloxBar - Expandable top-bar overlay for Roblox game codes, macros, and keybinds."""
+"""ProtuBlox - Expandable top-bar HUD for Roblox codes, macros, keybinds, and optional GPU AI."""
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"

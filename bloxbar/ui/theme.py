@@ -113,36 +113,46 @@ QPushButton#SuccessBtn:hover {
 }
 
 QPushButton#IconBtn {
-    background-color: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 7px;
-    padding: 3px 7px;
-    min-width: 24px;
+    background-color: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    border-radius: 6px;
+    padding: 3px 8px;
     font-size: 11px;
+    font-weight: 600;
+    color: #CBD5E1;
 }
 
 QPushButton#IconBtn:hover {
-    background-color: rgba(56, 189, 248, 0.20);
-    border-color: rgba(56, 189, 248, 0.45);
+    background-color: rgba(56, 189, 248, 0.22);
+    border-color: rgba(56, 189, 248, 0.50);
+    color: #FFFFFF;
 }
 
 QPushButton#IconBtn[active="true"] {
-    background-color: rgba(56, 189, 248, 0.28);
-    border: 1px solid #38BDF8;
-    color: #FFFFFF;
+    background-color: rgba(34, 197, 94, 0.26);
+    border: 1px solid #22C55E;
+    color: #DCFCE7;
+}
+
+QPushButton#IconBtn[warn="true"] {
+    background-color: rgba(239, 68, 68, 0.28);
+    border: 1px solid #EF4444;
+    color: #FEE2E2;
 }
 
 QPushButton#CloseBtn {
     background-color: transparent;
-    border: none;
+    border: 1px solid transparent;
     border-radius: 6px;
-    padding: 2px 6px;
+    padding: 3px 7px;
     color: #94A3B8;
-    font-weight: 700;
+    font-size: 11px;
+    font-weight: 600;
 }
 
 QPushButton#CloseBtn:hover {
     background-color: rgba(239, 68, 68, 0.25);
+    border-color: rgba(239, 68, 68, 0.4);
     color: #FCA5A5;
 }
 
@@ -152,11 +162,11 @@ QTabWidget::pane {
 }
 
 QTabBar::tab {
-    background-color: rgba(255, 255, 255, 0.04);
+    background-color: rgba(255, 255, 255, 0.05);
     color: #94A3B8;
     border: 1px solid transparent;
     border-radius: 7px;
-    padding: 6px 12px;
+    padding: 5px 14px;
     margin: 4px 3px 2px 3px;
     font-weight: 600;
     font-size: 11px;

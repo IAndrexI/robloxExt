@@ -168,7 +168,7 @@ class AIAgentTab(QWidget):
         self.demo_name_input.setPlaceholderText("Demo name (e.g. Auto Farm Loop)")
         obs_row1.addWidget(self.demo_name_input, 1)
 
-        self.watch_btn = QPushButton("👁 Watch Me Play")
+        self.watch_btn = QPushButton("Watch Me Play")
         self.watch_btn.setObjectName("PrimaryBtn")
         self.watch_btn.clicked.connect(self._toggle_watch)
         obs_row1.addWidget(self.watch_btn)
@@ -222,9 +222,8 @@ class AIAgentTab(QWidget):
         self.vlm_btn.clicked.connect(self._run_vlm_analysis)
         demo_row.addWidget(self.vlm_btn)
 
-        self.del_demo_btn = QPushButton("✕")
+        self.del_demo_btn = QPushButton("Delete")
         self.del_demo_btn.setObjectName("CloseBtn")
-        self.del_demo_btn.setFixedWidth(26)
         self.del_demo_btn.setToolTip("Delete selected gameplay demo")
         self.del_demo_btn.clicked.connect(self._delete_selected_demo)
         demo_row.addWidget(self.del_demo_btn)
@@ -255,18 +254,18 @@ class AIAgentTab(QWidget):
         run_lay.addLayout(thresh_row)
 
         btn_row = QHBoxLayout()
-        self.train_btn = QPushButton("⚡ Train on GPU")
+        self.train_btn = QPushButton("Train on GPU")
         self.train_btn.setObjectName("PrimaryBtn")
         self.train_btn.clicked.connect(self._start_training)
         btn_row.addWidget(self.train_btn, 1)
 
-        self.run_btn = QPushButton("▶ Run AI Agent")
+        self.run_btn = QPushButton("Run AI Agent")
         self.run_btn.setObjectName("SuccessBtn")
         self.run_btn.clicked.connect(self._toggle_agent)
         btn_row.addWidget(self.run_btn, 1)
         run_lay.addLayout(btn_row)
 
-        self.live_status_lbl = QLabel("Idle • Press F8 anytime to Emergency Stop AI")
+        self.live_status_lbl = QLabel("Idle | Press F8 anytime to Stop AI")
         self.live_status_lbl.setObjectName("MutedLabel")
         self.live_status_lbl.setWordWrap(True)
         run_lay.addWidget(self.live_status_lbl)
@@ -288,7 +287,7 @@ class AIAgentTab(QWidget):
         self._caps = caps
         if caps.cuda_available:
             short_gpu = caps.gpu_name.replace("NVIDIA GeForce ", "")
-            self.hw_badge.setText(f"🟢 {short_gpu} ({caps.vram_gb}GB)")
+            self.hw_badge.setText(f"CUDA Ready: {short_gpu} ({caps.vram_gb}GB)")
             self.hw_badge.setStyleSheet("color: #86EFAC; font-size: 11px; font-weight: 600;")
         elif caps.torch_installed:
             self.hw_badge.setText("CPU PyTorch")
@@ -315,7 +314,7 @@ class AIAgentTab(QWidget):
 
     def _update_train_btn_label(self) -> None:
         use_gpu = self.gpu_chk.isChecked() and self._caps.cuda_available
-        self.train_btn.setText("⚡ Train on GPU" if use_gpu else "Train Policy (CPU)")
+        self.train_btn.setText("Train on GPU" if use_gpu else "Train Policy (CPU)")
 
     def _on_ai_settings_changed(self) -> None:
         s = self.store.settings
@@ -340,7 +339,7 @@ class AIAgentTab(QWidget):
         self.demo_combo.blockSignals(True)
         self.demo_combo.clear()
         for stem, analysis in self._demos:
-            badge = " ✓Trained" if has_trained_model(stem) else ""
+            badge = " [Trained]" if has_trained_model(stem) else ""
             label = f"{analysis.demo_name} ({analysis.game_name}, {analysis.duration_sec}s){badge}"
             self.demo_combo.addItem(label, stem)
             if stem == current:
@@ -377,7 +376,7 @@ class AIAgentTab(QWidget):
     def _toggle_watch(self) -> None:
         if self.recorder.is_recording:
             self.recorder.stop()
-            self.watch_btn.setText("👁 Watch Me Play")
+            self.watch_btn.setText("Watch Me Play")
             self.watch_status_lbl.setText("Analyzing interactions & outcomes...")
             return
 
@@ -385,7 +384,7 @@ class AIAgentTab(QWidget):
             self.agent.stop()
 
         name = self.demo_name_input.text().strip() or f"{self._current_game_name} Method"
-        self.watch_btn.setText("■ Stop Watching")
+        self.watch_btn.setText("Stop Watching")
         self.watch_btn.setObjectName("DangerBtn")
         self.watch_btn.style().unpolish(self.watch_btn)
         self.watch_btn.style().polish(self.watch_btn)
@@ -400,10 +399,10 @@ class AIAgentTab(QWidget):
         )
 
     def _on_rec_progress(self, frames: int, elapsed: float) -> None:
-        self.watch_status_lbl.setText(f"● Watching: {frames} frames ({elapsed:.0f}s)")
+        self.watch_status_lbl.setText(f"Watching: {frames} frames ({elapsed:.0f}s)")
 
     def _on_rec_finished(self, stem: str, analysis: DemoAnalysis) -> None:
-        self.watch_btn.setText("👁 Watch Me Play")
+        self.watch_btn.setText("Watch Me Play")
         self.watch_btn.setObjectName("PrimaryBtn")
         self.watch_btn.style().unpolish(self.watch_btn)
         self.watch_btn.style().polish(self.watch_btn)
@@ -510,13 +509,13 @@ class AIAgentTab(QWidget):
 
     def _on_agent_state(self, running: bool) -> None:
         if running:
-            self.run_btn.setText("■ Stop AI Agent")
+            self.run_btn.setText("Stop AI Agent")
             self.run_btn.setObjectName("DangerBtn")
             self.watch_btn.setEnabled(False)
             self.train_btn.setEnabled(False)
             self.ai_activity_changed.emit("running")
         else:
-            self.run_btn.setText("▶ Run AI Agent")
+            self.run_btn.setText("Run AI Agent")
             self.run_btn.setObjectName("SuccessBtn")
             self.watch_btn.setEnabled(True)
             self.train_btn.setEnabled(self._selected_demo_stem() is not None and self._caps.torch_installed)

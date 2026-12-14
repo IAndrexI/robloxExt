@@ -59,8 +59,9 @@ class AppSettings:
     autotype_delay_ms: int = 35
     overlay_x: int | None = None
     overlay_y: int | None = None
-    # Roblox auto-lifecycle
-    auto_launch_with_roblox: bool = False
+    # Roblox auto-lifecycle & attachment
+    only_show_over_roblox: bool = True
+    auto_launch_with_roblox: bool = True
     auto_close_with_roblox: bool = True
     # Optional GPU AI Gameplay Agent
     ai_gpu_enabled: bool = False

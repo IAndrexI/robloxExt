@@ -1,15 +1,13 @@
-"""Codes tab: auto-fetched Roblox game codes with Copy, Auto-Type, and Used tracking."""
+"""Codes tab: auto-fetched Roblox game codes with TextBox+Redeem Auto-Fill, Copy, and Used toggle."""
 
 from __future__ import annotations
 
 import threading
-import time
 import webbrowser
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -20,26 +18,27 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..code_autofill import CodeAutoFiller
 from ..code_finder import CodeFinder, CodeSearchResult, GameCode
 from ..config import ConfigStore
 from ..roblox_watcher import RobloxGameInfo
-from .. import win32_input
 
 
 class CodeCard(QFrame):
-    """Single active code card with Copy, Auto-Type, and Redeemed checkbox."""
+    """Single active code card with manual Used toggle, Copy, and Auto-Fill."""
 
     def __init__(
         self,
         code_item: GameCode,
         used: bool,
         on_copy: callable,
-        on_autotype: callable,
+        on_autofill: callable,
         on_toggle_used: callable,
     ) -> None:
         super().__init__()
         self.setObjectName("CodeCard")
         self.code_item = code_item
+        self._used = used
         self._on_toggle_used = on_toggle_used
 
         layout = QVBoxLayout(self)
@@ -49,11 +48,14 @@ class CodeCard(QFrame):
         top_row = QHBoxLayout()
         top_row.setSpacing(6)
 
-        self.used_chk = QCheckBox()
-        self.used_chk.setChecked(used)
-        self.used_chk.setToolTip("Mark code as redeemed")
-        self.used_chk.toggled.connect(self._handle_used)
-        top_row.addWidget(self.used_chk)
+        self.used_btn = QPushButton()
+        self.used_btn.setObjectName("UsedToggleBtn")
+        self.used_btn.setCheckable(True)
+        self.used_btn.setChecked(used)
+        self.used_btn.setFixedHeight(24)
+        self.used_btn.setToolTip("Click to manually mark/unmark this code as Used")
+        self.used_btn.clicked.connect(self._handle_used_click)
+        top_row.addWidget(self.used_btn)
 
         self.code_lbl = QLabel(code_item.code)
         self.code_lbl.setObjectName("CodeText")
@@ -72,20 +74,20 @@ class CodeCard(QFrame):
         self.copy_btn.clicked.connect(lambda: self._handle_copy(on_copy))
         top_row.addWidget(self.copy_btn)
 
-        self.type_btn = QPushButton("Auto-Type")
-        self.type_btn.setObjectName("PrimaryBtn")
-        self.type_btn.setFixedHeight(24)
-        self.type_btn.setToolTip(
-            "Focuses Roblox and types this code automatically.\n"
-            "Click inside the game's code input box first!"
+        self.fill_btn = QPushButton("Auto-Fill")
+        self.fill_btn.setObjectName("PrimaryBtn")
+        self.fill_btn.setFixedHeight(24)
+        self.fill_btn.setToolTip(
+            "Detects the code TextBox + Redeem button in Roblox, clicks the box, "
+            "enters this code, clicks Redeem, and marks it Used."
         )
-        self.type_btn.clicked.connect(lambda: on_autotype(code_item.code, self))
-        top_row.addWidget(self.type_btn)
+        self.fill_btn.clicked.connect(lambda: on_autofill(code_item.code, self))
+        top_row.addWidget(self.fill_btn)
 
         layout.addLayout(top_row)
 
         bottom_row = QHBoxLayout()
-        bottom_row.setContentsMargins(22, 0, 0, 0)
+        bottom_row.setContentsMargins(4, 0, 0, 0)
         reward_text = code_item.reward or "In-game reward"
         reward_lbl = QLabel(reward_text)
         reward_lbl.setObjectName("MutedLabel")
@@ -99,41 +101,69 @@ class CodeCard(QFrame):
             bottom_row.addWidget(src_lbl)
 
         layout.addLayout(bottom_row)
-        self._apply_used_style(used)
+        self.set_used(used, notify=False)
 
-    def _apply_used_style(self, used: bool) -> None:
-        self.setProperty("used", used)
-        self.code_lbl.setProperty("used", used)
-        self.style().unpolish(self)
-        self.style().polish(self)
-        self.code_lbl.style().unpolish(self.code_lbl)
-        self.code_lbl.style().polish(self.code_lbl)
+    @property
+    def is_used(self) -> bool:
+        return self._used
 
-    def _handle_used(self, checked: bool) -> None:
-        self._apply_used_style(checked)
-        self._on_toggle_used(self.code_item.code, checked)
+    def set_used(self, used: bool, notify: bool = True) -> None:
+        self._used = bool(used)
+        self.used_btn.blockSignals(True)
+        self.used_btn.setChecked(self._used)
+        self.used_btn.setText("[x] Used" if self._used else "[ ] Unused")
+        self.used_btn.blockSignals(False)
+
+        self.setProperty("used", self._used)
+        self.code_lbl.setProperty("used", self._used)
+        self.used_btn.setProperty("used", self._used)
+        for w in (self, self.code_lbl, self.used_btn):
+            w.style().unpolish(w)
+            w.style().polish(w)
+
+        if notify:
+            self._on_toggle_used(self.code_item.code, self._used)
+
+    def _handle_used_click(self) -> None:
+        self.set_used(self.used_btn.isChecked(), notify=True)
 
     def _handle_copy(self, on_copy: callable) -> None:
         on_copy(self.code_item.code)
-        self.copy_btn.setText("Copied!")
+        self.copy_btn.setText("Copied")
         QTimer.singleShot(1100, lambda: self.copy_btn.setText("Copy"))
 
 
 class CodesTab(QWidget):
-    """Displays active promo codes for the current Roblox game or a manual search."""
+    """Displays active promo codes with Auto-Fill (TextBox + Redeem detection) and Used tracking."""
 
     search_finished = Signal(object)  # CodeSearchResult
     codes_count_changed = Signal(int)
+    _sig_fill_status = Signal(str)
+    _sig_code_filled = Signal(str)
+    _sig_watch_stopped = Signal()
+    _sig_single_fill_done = Signal(str, bool, str)
 
-    def __init__(self, store: ConfigStore, finder: CodeFinder) -> None:
+    def __init__(
+        self,
+        store: ConfigStore,
+        finder: CodeFinder,
+        autofiller: CodeAutoFiller | None = None,
+    ) -> None:
         super().__init__()
         self.store = store
         self.finder = finder
+        self.autofiller = autofiller or CodeAutoFiller()
         self._current_game: RobloxGameInfo | None = None
         self._current_game_key: str = ""
         self._searching = False
+        self._cards_by_code: dict[str, CodeCard] = {}
+        self._ordered_codes: list[str] = []
 
         self.search_finished.connect(self._render_results)
+        self._sig_fill_status.connect(self._set_status)
+        self._sig_code_filled.connect(self._mark_code_card_used)
+        self._sig_watch_stopped.connect(self._on_watch_stopped)
+        self._sig_single_fill_done.connect(self._on_single_fill_done)
         self._build_ui()
 
     def _build_ui(self) -> None:
@@ -141,7 +171,7 @@ class CodesTab(QWidget):
         root.setContentsMargins(10, 6, 10, 10)
         root.setSpacing(8)
 
-        # Manual search + refresh bar
+        # Manual search + refresh + Auto-Fill Watch bar
         search_row = QHBoxLayout()
         search_row.setSpacing(6)
 
@@ -159,6 +189,15 @@ class CodesTab(QWidget):
         self.refresh_btn.setToolTip("Force refresh codes")
         self.refresh_btn.clicked.connect(self._on_force_refresh)
         search_row.addWidget(self.refresh_btn)
+
+        self.watch_fill_btn = QPushButton("Auto-Fill: OFF")
+        self.watch_fill_btn.setObjectName("IconBtn")
+        self.watch_fill_btn.setToolTip(
+            "When ON, watches Roblox for a code TextBox + Redeem button and "
+            "automatically fills and redeems all unused codes."
+        )
+        self.watch_fill_btn.clicked.connect(self._toggle_autofill_watch)
+        search_row.addWidget(self.watch_fill_btn)
 
         root.addLayout(search_row)
 
@@ -190,6 +229,9 @@ class CodesTab(QWidget):
         self.sources_row.addStretch(1)
         root.addLayout(self.sources_row)
 
+    def _set_status(self, text: str) -> None:
+        self.status_lbl.setText(text)
+
     def set_game(self, game: RobloxGameInfo, auto_search: bool = True) -> None:
         self._current_game = game
         self._current_game_key = game.game_key
@@ -215,12 +257,16 @@ class CodesTab(QWidget):
             q = self._current_game.name
         if not q:
             return
+        if not self._current_game_key:
+            self._current_game_key = self._current_game.game_key if self._current_game else q.lower()
         desc = self._current_game.description if self._current_game else ""
         self.start_search(q, desc, force_refresh=True)
 
     def start_search(self, game_name: str, description: str = "", force_refresh: bool = False) -> None:
         if self._searching:
             return
+        if not self._current_game_key:
+            self._current_game_key = game_name.strip().lower()
         self._searching = True
         self.search_btn.setEnabled(False)
         self.refresh_btn.setEnabled(False)
@@ -233,12 +279,13 @@ class CodesTab(QWidget):
         threading.Thread(target=_worker, name="CodeSearchWorker", daemon=True).start()
 
     def _clear_cards(self) -> None:
+        self._cards_by_code.clear()
+        self._ordered_codes.clear()
         while self.cards_layout.count() > 1:
             item = self.cards_layout.takeAt(0)
             w = item.widget()
             if w is not None:
                 w.deleteLater()
-        # Clear source buttons except first label & trailing stretch
         while self.sources_row.count() > 2:
             item = self.sources_row.takeAt(1)
             w = item.widget()
@@ -250,6 +297,9 @@ class CodesTab(QWidget):
         self.search_btn.setEnabled(True)
         self.refresh_btn.setEnabled(True)
         self._clear_cards()
+
+        if not self._current_game_key:
+            self._current_game_key = result.game_name.lower()
 
         count = len(result.codes)
         self.codes_count_changed.emit(count)
@@ -263,8 +313,8 @@ class CodesTab(QWidget):
         else:
             self.scroll.show()
             self.status_lbl.setText(
-                f"Found {count} active code{'s' if count != 1 else ''} for {result.game_name} "
-                "(click the code input box in Roblox before pressing Auto-Type)."
+                f"Found {count} active code{'s' if count != 1 else ''} for {result.game_name}. "
+                "Turn on Auto-Fill or click Auto-Fill when a code TextBox + Redeem button is visible."
             )
 
         for c in result.codes:
@@ -273,9 +323,11 @@ class CodesTab(QWidget):
                 code_item=c,
                 used=used,
                 on_copy=self._copy_code,
-                on_autotype=self._autotype_code,
+                on_autofill=self._autofill_single_code,
                 on_toggle_used=self._toggle_used,
             )
+            self._cards_by_code[c.code] = card
+            self._ordered_codes.append(c.code)
             self.cards_layout.insertWidget(self.cards_layout.count() - 1, card)
 
         if result.sources:
@@ -293,26 +345,101 @@ class CodesTab(QWidget):
     def _copy_code(self, code: str) -> None:
         QApplication.clipboard().setText(code)
 
-    def _autotype_code(self, code: str, card: CodeCard) -> None:
-        card.type_btn.setText("Typing...")
-        card.type_btn.setEnabled(False)
-        delay_sec = max(0.005, self.store.settings.autotype_delay_ms / 1000.0)
+    def _get_next_unused_code(self) -> str | None:
+        for code in self._ordered_codes:
+            if not self.store.is_code_used(self._current_game_key, code):
+                return code
+        return None
+
+    def _mark_code_card_used(self, code: str) -> None:
+        card = self._cards_by_code.get(code)
+        if card is not None:
+            card.set_used(True, notify=True)
+        else:
+            self._toggle_used(code, True)
+
+    def _toggle_autofill_watch(self) -> None:
+        if self.autofiller.is_watching:
+            self.autofiller.stop_watch()
+            self._on_watch_stopped()
+            self.status_lbl.setText("Auto-Fill Watch stopped.")
+            return
+
+        if not self._ordered_codes:
+            self.status_lbl.setText("Search for a game with codes first before enabling Auto-Fill Watch.")
+            return
+
+        if not self._get_next_unused_code():
+            self.status_lbl.setText("All codes are already marked Used. Click '[x] Used' on any code to unmark it.")
+            return
+
+        self.watch_fill_btn.setText("Auto-Fill: ON")
+        self.watch_fill_btn.setProperty("active", True)
+        self.watch_fill_btn.style().unpolish(self.watch_fill_btn)
+        self.watch_fill_btn.style().polish(self.watch_fill_btn)
+
+        delay_sec = max(0.01, self.store.settings.autotype_delay_ms / 1000.0)
+        press_enter = self.store.settings.autotype_press_enter
+        self.autofiller.start_watch(
+            get_next_unused_code=self._get_next_unused_code,
+            on_code_filled=lambda code: self._sig_code_filled.emit(code),
+            on_status=lambda msg: self._sig_fill_status.emit(msg),
+            on_watch_stopped=lambda: self._sig_watch_stopped.emit(),
+            delay_sec=delay_sec,
+            press_enter=press_enter,
+        )
+
+    def _on_watch_stopped(self) -> None:
+        self.watch_fill_btn.setText("Auto-Fill: OFF")
+        self.watch_fill_btn.setProperty("active", False)
+        self.watch_fill_btn.style().unpolish(self.watch_fill_btn)
+        self.watch_fill_btn.style().polish(self.watch_fill_btn)
+
+    def _autofill_single_code(self, code: str, card: CodeCard) -> None:
+        card.fill_btn.setText("Scanning...")
+        card.fill_btn.setEnabled(False)
+        delay_sec = max(0.01, self.store.settings.autotype_delay_ms / 1000.0)
         press_enter = self.store.settings.autotype_press_enter
 
         def _worker() -> None:
-            win32_input.focus_roblox_window()
-            time.sleep(0.22)
-            win32_input.type_text(code, delay_sec=delay_sec, press_enter=press_enter)
+            try:
+                ui = self.autofiller.scan_roblox_for_code_ui()
+                if ui is None:
+                    self._sig_single_fill_done.emit(
+                        code,
+                        False,
+                        f"No TextBox + Redeem button seen on Roblox screen (copied '{code}' to clipboard). Open the game's Codes dialog first.",
+                    )
+                    return
+                self._sig_fill_status.emit(f"Found TextBox + '{ui.redeem_label}' — filling {code}...")
+                self.autofiller.fill_and_redeem_code(
+                    code,
+                    ui,
+                    delay_sec=delay_sec,
+                    press_enter=press_enter,
+                )
+                self._sig_single_fill_done.emit(
+                    code,
+                    True,
+                    f"Auto-filled '{code}' and clicked '{ui.redeem_label}'. Marked as Used.",
+                )
+            except Exception as exc:
+                self._sig_single_fill_done.emit(code, False, f"Auto-Fill failed: {exc}")
 
-        threading.Thread(target=_worker, name="AutoTypeWorker", daemon=True).start()
+        threading.Thread(target=_worker, name="SingleAutoFillWorker", daemon=True).start()
 
-        def _done() -> None:
-            card.type_btn.setText("Auto-Type")
-            card.type_btn.setEnabled(True)
-            card.used_chk.setChecked(True)
-
-        QTimer.singleShot(int(350 + len(code) * (delay_sec * 1000 + 15)), _done)
+    def _on_single_fill_done(self, code: str, ok: bool, msg: str) -> None:
+        card = self._cards_by_code.get(code)
+        if card is not None:
+            card.fill_btn.setText("Auto-Fill")
+            card.fill_btn.setEnabled(True)
+            if ok:
+                card.set_used(True, notify=True)
+            else:
+                QApplication.clipboard().setText(code)
+        self.status_lbl.setText(msg)
 
     def _toggle_used(self, code: str, used: bool) -> None:
-        if self._current_game_key:
-            self.store.mark_code_used(self._current_game_key, code, used)
+        key = self._current_game_key or (self._current_game.game_key if self._current_game else "default")
+        self._current_game_key = key
+        self.store.mark_code_used(key, code, used)

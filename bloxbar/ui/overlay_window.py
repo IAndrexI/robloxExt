@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 
 from ..ai_agent import GameplayAIAgent
 from ..ai_recorder import GameplayRecorder
+from ..code_autofill import CodeAutoFiller
 from ..code_finder import CodeFinder
 from ..config import ConfigStore
 from ..keybind_engine import KeybindEngine
@@ -69,6 +70,7 @@ class ProtuBloxOverlay(QWidget):
         super().__init__()
         self.store = ConfigStore()
         self.code_finder = CodeFinder()
+        self.code_autofiller = CodeAutoFiller()
         self._auto_launched = auto_launched
         self._roblox_seen_running = auto_launched or process_lifecycle.is_roblox_running()
         self._roblox_absent_ticks = 0
@@ -286,7 +288,7 @@ class ProtuBloxOverlay(QWidget):
         drawer_lay.setSpacing(0)
 
         self.tabs = QTabWidget()
-        self.codes_tab = CodesTab(self.store, self.code_finder)
+        self.codes_tab = CodesTab(self.store, self.code_finder, self.code_autofiller)
         self.macros_tab = MacrosTab(self.store, self.macro_engine)
         self.keybinds_tab = KeybindsTab(self.store, self.keybind_engine)
         self.ai_tab = AIAgentTab(self.store, self.ai_recorder, self.ai_agent)
@@ -574,6 +576,7 @@ class ProtuBloxOverlay(QWidget):
             self.macro_engine.play_macro(macro)
 
     def emergency_stop_all(self) -> None:
+        self.code_autofiller.stop_watch()
         if self.macro_engine.is_recording:
             self.macro_engine.stop_recording()
         self.macro_engine.stop_playback()

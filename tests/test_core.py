@@ -181,6 +181,50 @@ class TestProcessLifecycleAndAI(unittest.TestCase):
         vlm = HFGameplayVLM()
         self.assertFalse(vlm.is_loaded)
 
+    def test_autofill_detects_textbox_plus_redeem_and_rejects_redeem_alone(self) -> None:
+        import cv2
+        import numpy as np
+        from bloxbar.code_autofill import CodeAutoFiller
+
+        filler = CodeAutoFiller()
+
+        # Case 1: Placeholder text box ("Enter Code") next to green "Redeem" button
+        img1 = np.full((500, 900, 3), 35, dtype=np.uint8)
+        cv2.rectangle(img1, (180, 210), (500, 265), (245, 245, 245), -1)
+        cv2.rectangle(img1, (180, 210), (500, 265), (120, 120, 120), 2)
+        cv2.putText(img1, "Enter Code", (215, 248), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (90, 90, 90), 2)
+        cv2.rectangle(img1, (520, 210), (690, 265), (60, 190, 70), -1)
+        cv2.putText(img1, "Redeem", (540, 248), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+
+        res1 = filler.detect_code_ui_in_image(img1)
+        self.assertIsNotNone(res1)
+        assert res1 is not None
+        self.assertEqual(res1.detection_method, "ocr_pair")
+        self.assertTrue(180 <= res1.textbox_xy[0] <= 500)
+        self.assertTrue(520 <= res1.redeem_xy[0] <= 690)
+
+        # Case 2: Completely EMPTY white TextBox next to green "Redeem" button
+        img2 = np.full((500, 900, 3), 35, dtype=np.uint8)
+        cv2.rectangle(img2, (180, 210), (500, 265), (245, 245, 245), -1)
+        cv2.rectangle(img2, (180, 210), (500, 265), (140, 140, 140), 2)
+        cv2.rectangle(img2, (520, 210), (690, 265), (60, 190, 70), -1)
+        cv2.putText(img2, "Redeem", (540, 248), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+
+        res2 = filler.detect_code_ui_in_image(img2)
+        self.assertIsNotNone(res2)
+        assert res2 is not None
+        self.assertEqual(res2.detection_method, "ocr_plus_rect")
+        self.assertTrue(180 <= res2.textbox_xy[0] <= 500)
+        self.assertTrue(520 <= res2.redeem_xy[0] <= 690)
+
+        # Case 3: "Redeem" button ALONE with NO text box next to it -> must NOT activate
+        img3 = np.full((500, 900, 3), 35, dtype=np.uint8)
+        cv2.rectangle(img3, (520, 210), (690, 265), (60, 190, 70), -1)
+        cv2.putText(img3, "Redeem", (540, 248), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (255, 255, 255), 2)
+
+        res3 = filler.detect_code_ui_in_image(img3)
+        self.assertIsNone(res3)
+
 
 if __name__ == "__main__":
     unittest.main()

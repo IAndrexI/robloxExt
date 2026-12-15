@@ -1,4 +1,8 @@
-"""Sleek dark gaming-HUD stylesheet for BloxBar."""
+"""Sleek dark gaming-HUD stylesheet for ProtuBlox."""
+
+from pathlib import Path
+
+_CHECK_SVG_PATH = (Path(__file__).resolve().parent / "check.svg").as_posix()
 
 DARK_STYLESHEET = """
 QWidget {
@@ -294,6 +298,28 @@ QLabel#CodeText {
 
 QLabel#CodeText[used="true"] {
     color: #64748B;
+    text-decoration: line-through;
+}
+
+QPushButton#UsedToggleBtn {
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-radius: 6px;
+    padding: 2px 8px;
+    color: #94A3B8;
+    font-size: 11px;
+    font-weight: 600;
+}
+
+QPushButton#UsedToggleBtn:hover {
+    border-color: rgba(34, 197, 94, 0.65);
+    color: #E2E8F0;
+}
+
+QPushButton#UsedToggleBtn[used="true"] {
+    background-color: rgba(34, 197, 94, 0.24);
+    border: 1px solid #22C55E;
+    color: #86EFAC;
 }
 
 QLabel#MutedLabel {
@@ -332,6 +358,7 @@ QCheckBox::indicator {
 QCheckBox::indicator:checked {
     background-color: #2563EB;
     border-color: #38BDF8;
+    image: url(__CHECK_SVG__);
 }
 
 QSlider::groove:horizontal {
@@ -358,4 +385,4 @@ QProgressBar::chunk {
     background-color: #38BDF8;
     border-radius: 3px;
 }
-"""
+""".replace("__CHECK_SVG__", _CHECK_SVG_PATH)

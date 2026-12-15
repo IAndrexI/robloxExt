@@ -61,10 +61,10 @@ class ProtuBloxOverlay(QWidget):
     _sig_antiafk_state = Signal(bool)
     _sig_macro_state = Signal(str)
 
-    BAR_WIDTH = 660
-    COLLAPSED_HEIGHT = 38
-    MINI_WIDTH = 152
-    MINI_HEIGHT = 28
+    BAR_WIDTH = 590
+    COLLAPSED_HEIGHT = 28
+    MINI_WIDTH = 132
+    MINI_HEIGHT = 23
 
     def __init__(self, auto_launched: bool = False) -> None:
         super().__init__()
@@ -190,8 +190,8 @@ class ProtuBloxOverlay(QWidget):
         self.mini_bar.setObjectName("MiniPeekBar")
         self.mini_bar.setFixedHeight(self.MINI_HEIGHT)
         mini_lay = QHBoxLayout(self.mini_bar)
-        mini_lay.setContentsMargins(10, 2, 6, 2)
-        mini_lay.setSpacing(6)
+        mini_lay.setContentsMargins(8, 1, 5, 2)
+        mini_lay.setSpacing(5)
 
         mini_lbl = QLabel("ProtuBlox")
         mini_lbl.setObjectName("BrandLabel")
@@ -200,7 +200,7 @@ class ProtuBloxOverlay(QWidget):
 
         self.mini_open_btn = QPushButton("Open")
         self.mini_open_btn.setObjectName("MiniOpenBtn")
-        self.mini_open_btn.setFixedHeight(20)
+        self.mini_open_btn.setFixedHeight(17)
         self.mini_open_btn.setToolTip("Restore ProtuBlox bar (or press F9)")
         self.mini_open_btn.clicked.connect(self.restore_from_peek)
         mini_lay.addWidget(self.mini_open_btn)
@@ -208,15 +208,15 @@ class ProtuBloxOverlay(QWidget):
         self.mini_bar.hide()
         root_lay.addWidget(self.mini_bar)
 
-        # --- Compact Top Pill Bar (clean text controls, no emojis) ---
+        # --- Compact Top Pill Bar (flush inside Roblox title bar, clean text controls) ---
         self.top_bar = QFrame()
         self.top_bar.setObjectName("TopPillBar")
         self.top_bar.setFixedHeight(self.COLLAPSED_HEIGHT)
         self.top_bar.setProperty("collapsed", True)
 
         bar_lay = QHBoxLayout(self.top_bar)
-        bar_lay.setContentsMargins(10, 4, 8, 4)
-        bar_lay.setSpacing(6)
+        bar_lay.setContentsMargins(8, 2, 6, 3)
+        bar_lay.setSpacing(4)
 
         self.brand_lbl = QLabel("ProtuBlox")
         self.brand_lbl.setObjectName("BrandLabel")
@@ -225,12 +225,12 @@ class ProtuBloxOverlay(QWidget):
 
         self.game_badge = QLabel("Waiting for game...")
         self.game_badge.setObjectName("GameBadge")
-        self.game_badge.setMaximumWidth(158)
+        self.game_badge.setMaximumWidth(142)
         bar_lay.addWidget(self.game_badge)
 
         self.codes_pill_btn = QPushButton("Codes")
         self.codes_pill_btn.setObjectName("CodesPillBtn")
-        self.codes_pill_btn.setFixedHeight(25)
+        self.codes_pill_btn.setFixedHeight(20)
         self.codes_pill_btn.setToolTip("Open Codes tab")
         self.codes_pill_btn.clicked.connect(lambda: self.open_tab(0))
         bar_lay.addWidget(self.codes_pill_btn)
@@ -239,42 +239,42 @@ class ProtuBloxOverlay(QWidget):
 
         self.quick_ac_btn = QPushButton("Click")
         self.quick_ac_btn.setObjectName("IconBtn")
-        self.quick_ac_btn.setFixedHeight(25)
+        self.quick_ac_btn.setFixedHeight(20)
         self.quick_ac_btn.setToolTip("Toggle Auto-Clicker (F6)")
         self.quick_ac_btn.clicked.connect(lambda: self.autoclicker.toggle())
         bar_lay.addWidget(self.quick_ac_btn)
 
         self.quick_afk_btn = QPushButton("AFK")
         self.quick_afk_btn.setObjectName("IconBtn")
-        self.quick_afk_btn.setFixedHeight(25)
+        self.quick_afk_btn.setFixedHeight(20)
         self.quick_afk_btn.setToolTip("Toggle Anti-AFK")
         self.quick_afk_btn.clicked.connect(lambda: self.antiafk.toggle())
         bar_lay.addWidget(self.quick_afk_btn)
 
         self.quick_macro_btn = QPushButton("Macro")
         self.quick_macro_btn.setObjectName("IconBtn")
-        self.quick_macro_btn.setFixedHeight(25)
+        self.quick_macro_btn.setFixedHeight(20)
         self.quick_macro_btn.setToolTip("Open Macros tab")
         self.quick_macro_btn.clicked.connect(lambda: self.open_tab(1))
         bar_lay.addWidget(self.quick_macro_btn)
 
         self.quick_ai_btn = QPushButton("AI")
         self.quick_ai_btn.setObjectName("IconBtn")
-        self.quick_ai_btn.setFixedHeight(25)
+        self.quick_ai_btn.setFixedHeight(20)
         self.quick_ai_btn.setToolTip("Open AI Agent tab")
         self.quick_ai_btn.clicked.connect(lambda: self.open_tab(3))
         bar_lay.addWidget(self.quick_ai_btn)
 
         self.expand_btn = QPushButton("Menu")
-        self.expand_btn.setObjectName("PrimaryBtn")
-        self.expand_btn.setFixedHeight(25)
+        self.expand_btn.setObjectName("TopMenuBtn")
+        self.expand_btn.setFixedHeight(20)
         self.expand_btn.setToolTip("Expand / Collapse ProtuBlox menu (F9)")
         self.expand_btn.clicked.connect(self.toggle_expanded)
         bar_lay.addWidget(self.expand_btn)
 
         self.close_btn = QPushButton("Hide")
         self.close_btn.setObjectName("CloseBtn")
-        self.close_btn.setFixedHeight(25)
+        self.close_btn.setFixedHeight(20)
         self.close_btn.setToolTip("Shrink to a tiny always-visible ProtuBlox tab (click Open or press F9 anytime)")
         self.close_btn.clicked.connect(self.minimize_to_peek)
         bar_lay.addWidget(self.close_btn)
@@ -469,7 +469,7 @@ class ProtuBloxOverlay(QWidget):
             log_width = int(round(win.width / dpr))
 
             x = log_left + max(0, (log_width - self.width()) // 2)
-            y = max(0, log_top + 3)
+            y = max(0, log_top)
             if self.x() != x or self.y() != y:
                 self.move(x, y)
             return
@@ -483,7 +483,7 @@ class ProtuBloxOverlay(QWidget):
                 if sx is not None and sy is not None and not self.store.settings.dock_to_roblox:
                     self.move(sx, sy)
                 else:
-                    self.move(geo.left() + (geo.width() - self.width()) // 2, geo.top() + 8)
+                    self.move(geo.left() + (geo.width() - self.width()) // 2, geo.top())
 
     def _apply_settings(self) -> None:
         if not self._minimized_to_peek:
@@ -494,7 +494,7 @@ class ProtuBloxOverlay(QWidget):
 
     def _handle_game_joined(self, info: RobloxGameInfo) -> None:
         fm = QFontMetrics(self.game_badge.font())
-        elided = fm.elidedText(info.name, Qt.TextElideMode.ElideRight, 140)
+        elided = fm.elidedText(info.name, Qt.TextElideMode.ElideRight, 126)
         self.game_badge.setText(elided)
         self.game_badge.setToolTip(f"{info.name} (Place {info.place_id})")
         self.codes_pill_btn.setText("Searching...")

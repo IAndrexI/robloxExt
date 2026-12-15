@@ -12,33 +12,44 @@ QWidget {
 }
 
 #RootFrame {
-    background-color: rgba(15, 19, 28, 242);
-    border: 1px solid rgba(99, 130, 246, 0.38);
-    border-radius: 12px;
+    background-color: rgba(20, 22, 28, 246);
+    border-left: 1px solid rgba(148, 163, 184, 0.22);
+    border-right: 1px solid rgba(148, 163, 184, 0.22);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.26);
+    border-top: none;
+    border-top-left-radius: 0px;
+    border-top-right-radius: 0px;
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
 }
 
 #TopPillBar {
-    background-color: rgba(20, 26, 39, 245);
+    background-color: rgba(22, 24, 31, 248);
     border-bottom: 1px solid rgba(255, 255, 255, 0.07);
-    border-top-left-radius: 11px;
-    border-top-right-radius: 11px;
+    border-radius: 0px;
 }
 
 #TopPillBar[collapsed="true"] {
     border-bottom: none;
-    border-radius: 11px;
+    border-top-left-radius: 0px;
+    border-top-right-radius: 0px;
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
 }
 
 #MiniPeekBar {
-    background-color: rgba(18, 24, 38, 225);
-    border-radius: 11px;
+    background-color: rgba(20, 22, 28, 236);
+    border-top-left-radius: 0px;
+    border-top-right-radius: 0px;
+    border-bottom-left-radius: 7px;
+    border-bottom-right-radius: 7px;
 }
 
 #MiniOpenBtn {
     background-color: #2563EB;
     border: 1px solid #3B82F6;
-    border-radius: 6px;
-    padding: 1px 8px;
+    border-radius: 4px;
+    padding: 0px 7px;
     color: #FFFFFF;
     font-size: 10px;
     font-weight: 700;
@@ -50,29 +61,29 @@ QWidget {
 
 #BrandLabel {
     font-weight: 700;
-    font-size: 12px;
+    font-size: 11px;
     color: #38BDF8;
-    letter-spacing: 0.3px;
+    letter-spacing: 0.2px;
 }
 
 #GameBadge {
-    background-color: rgba(56, 189, 248, 0.13);
-    border: 1px solid rgba(56, 189, 248, 0.28);
-    border-radius: 8px;
-    padding: 2px 8px;
+    background-color: rgba(56, 189, 248, 0.11);
+    border: 1px solid rgba(56, 189, 248, 0.22);
+    border-radius: 5px;
+    padding: 1px 6px;
     color: #E0F2FE;
     font-weight: 600;
-    font-size: 11px;
+    font-size: 10px;
 }
 
 #CodesPillBtn {
-    background-color: rgba(34, 197, 94, 0.16);
-    border: 1px solid rgba(34, 197, 94, 0.38);
-    border-radius: 8px;
-    padding: 2px 8px;
+    background-color: rgba(34, 197, 94, 0.14);
+    border: 1px solid rgba(34, 197, 94, 0.34);
+    border-radius: 5px;
+    padding: 1px 7px;
     color: #86EFAC;
     font-weight: 600;
-    font-size: 11px;
+    font-size: 10px;
 }
 
 #CodesPillBtn:hover {
@@ -136,11 +147,11 @@ QPushButton#SuccessBtn:hover {
 }
 
 QPushButton#IconBtn {
-    background-color: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.10);
-    border-radius: 6px;
-    padding: 3px 8px;
-    font-size: 11px;
+    background-color: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 5px;
+    padding: 1px 7px;
+    font-size: 10px;
     font-weight: 600;
     color: #CBD5E1;
 }
@@ -166,11 +177,25 @@ QPushButton#IconBtn[warn="true"] {
 QPushButton#CloseBtn {
     background-color: transparent;
     border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 3px 7px;
+    border-radius: 5px;
+    padding: 1px 6px;
     color: #94A3B8;
-    font-size: 11px;
+    font-size: 10px;
     font-weight: 600;
+}
+
+QPushButton#TopMenuBtn {
+    background-color: #2563EB;
+    border: 1px solid #3B82F6;
+    border-radius: 5px;
+    padding: 1px 8px;
+    color: #FFFFFF;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QPushButton#TopMenuBtn:hover {
+    background-color: #3B82F6;
 }
 
 QPushButton#CloseBtn:hover {

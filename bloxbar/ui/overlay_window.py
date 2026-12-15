@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 
 from PySide6.QtCore import QPoint, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFontMetrics, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QColor, QCursor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -77,6 +77,7 @@ class ProtuBloxOverlay(QWidget):
         self._expanded = False
         self._minimized_to_peek = False
         self._auto_peeked = False
+        self._unfocused_ticks = 0
         self._drag_pos: QPoint | None = None
         self._user_dragged = False
         self._codes_count = 0
@@ -181,6 +182,7 @@ class ProtuBloxOverlay(QWidget):
 
         self.root_frame = QFrame()
         self.root_frame.setObjectName("RootFrame")
+        self.root_frame.setProperty("collapsed", True)
         root_lay = QVBoxLayout(self.root_frame)
         root_lay.setContentsMargins(0, 0, 0, 0)
         root_lay.setSpacing(0)
@@ -220,7 +222,6 @@ class ProtuBloxOverlay(QWidget):
 
         self.brand_lbl = QLabel("ProtuBlox")
         self.brand_lbl.setObjectName("BrandLabel")
-        self.brand_lbl.setCursor(Qt.CursorShape.OpenHandCursor)
         bar_lay.addWidget(self.brand_lbl)
 
         self.game_badge = QLabel("Waiting for game...")
@@ -345,11 +346,14 @@ class ProtuBloxOverlay(QWidget):
         """Shrink to the tiny always-present ProtuBlox handle instead of vanishing."""
         self._minimized_to_peek = True
         self._expanded = False
+        self.root_frame.setProperty("collapsed", True)
+        self.root_frame.style().unpolish(self.root_frame)
+        self.root_frame.style().polish(self.root_frame)
         self.drawer.hide()
         self.top_bar.hide()
         self.mini_bar.show()
         self.expand_btn.setText("Menu")
-        self.setWindowOpacity(max(0.65, self.store.settings.opacity * 0.85))
+        self.setWindowOpacity(max(0.75, self.store.settings.opacity * 0.92))
         self._update_window_size()
         if not self.isVisible():
             self.show()
@@ -418,8 +422,10 @@ class ProtuBloxOverlay(QWidget):
     def set_expanded(self, expanded: bool) -> None:
         self._expanded = expanded
         self.top_bar.setProperty("collapsed", not expanded)
-        self.top_bar.style().unpolish(self.top_bar)
-        self.top_bar.style().polish(self.top_bar)
+        self.root_frame.setProperty("collapsed", not expanded)
+        for w in (self.top_bar, self.root_frame):
+            w.style().unpolish(w)
+            w.style().polish(w)
 
         if expanded:
             self.drawer.show()
@@ -430,7 +436,13 @@ class ProtuBloxOverlay(QWidget):
         self._update_window_size()
 
     def _is_self_foreground(self) -> bool:
-        return win32_input.get_foreground_pid() == os.getpid() or self.isActiveWindow()
+        if QApplication.activePopupWidget() is not None:
+            return True
+        if self.isActiveWindow() or win32_input.get_foreground_pid() == os.getpid():
+            return True
+        if self.isVisible() and self.frameGeometry().contains(QCursor.pos()):
+            return True
+        return False
 
     def _sync_dock_position(self, force_default: bool = False) -> None:
         if self._drag_pos is not None:
@@ -439,28 +451,34 @@ class ProtuBloxOverlay(QWidget):
         win = win32_input.find_roblox_window()
         roblox_running = process_lifecycle.is_roblox_running()
 
-        # Bind strictly to Roblox: hide whenever Roblox is minimized or tabbed out,
-        # and stay always present (bar or mini Open tab) whenever tabbed into Roblox!
+        # Bind strictly to Roblox with 240ms focus debounce + mouse/popup guard so clicking
+        # on ProtuBlox NEVER flickers or hides it, while Alt-Tab / minimize hides cleanly!
         if self.store.settings.only_show_over_roblox and roblox_running:
             if win is None:
-                # Roblox is minimized -> hide completely
+                # Roblox is minimized -> hide immediately
+                self._unfocused_ticks = 0
                 if self.isVisible():
                     self.hide()
                 return
             tabbed_in = win32_input.is_roblox_foreground() or self._is_self_foreground()
-            if not tabbed_in:
-                if self.isVisible():
-                    self.hide()
-                return
-            if not self.isVisible():
-                self.show()
-                self.raise_()
+            if tabbed_in:
+                self._unfocused_ticks = 0
+                if not self.isVisible():
+                    self.show()
+                    self.raise_()
+            else:
+                self._unfocused_ticks += 1
+                if self._unfocused_ticks >= 6:
+                    if self.isVisible():
+                        self.hide()
+                    return
         else:
+            self._unfocused_ticks = 0
             if not self.isVisible():
                 self.show()
 
-        if self.store.settings.dock_to_roblox and not self._user_dragged and win is not None:
-            # Convert Win32 physical pixels to Qt logical coordinates using the screen's DPI scale
+        if self.store.settings.dock_to_roblox and win is not None:
+            # Always locked flush to the Roblox top title bar (no accidental detachment)
             scr = self.screen() or QApplication.primaryScreen()
             dpr = scr.devicePixelRatio() if scr else 1.0
             dpr = dpr if dpr > 0 else 1.0
@@ -587,7 +605,12 @@ class ProtuBloxOverlay(QWidget):
             self.ai_agent.stop()
 
     def mousePressEvent(self, event) -> None:  # type: ignore[override]
-        if event.button() == Qt.MouseButton.LeftButton and event.position().y() <= self.COLLAPSED_HEIGHT:
+        # Lock to top bar when attached to Roblox; only allow dragging when unattached in Settings
+        if (
+            not self.store.settings.dock_to_roblox
+            and event.button() == Qt.MouseButton.LeftButton
+            and event.position().y() <= self.COLLAPSED_HEIGHT
+        ):
             self._drag_pos = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
             event.accept()
             return

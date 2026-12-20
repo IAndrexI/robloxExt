@@ -9,6 +9,8 @@ import sys
 import winreg
 from pathlib import Path
 
+from . import win32_input
+
 kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
 
 TH32CS_SNAPPROCESS = 0x00000002
@@ -21,14 +23,18 @@ WAIT_OBJECT_0 = 0x00000000
 OVERLAY_MUTEX_NAME = "Local\\ProtuBloxOverlayMutex_v1"
 DAEMON_MUTEX_NAME = "Local\\ProtuBloxWatcherDaemonMutex_v1"
 DAEMON_STOP_EVENT_NAME = "Local\\ProtuBloxWatcherStopEvent_v1"
+MANUAL_QUIT_EVENT_NAME = "Local\\ProtuBloxManualQuitEvent_v1"
 RUN_REG_PATH = r"Software\Microsoft\Windows\CurrentVersion\Run"
 RUN_REG_VALUE = "ProtuBloxRobloxWatcher"
 LEGACY_RUN_REG_VALUE = "BloxBarRobloxWatcher"
 
-ROBLOX_PROCESS_NAMES = {
+ROBLOX_CLIENT_EXES = {
+    "robloxplayerbeta.exe",
+}
+ROBLOX_TRANSITION_EXES = {
     "robloxplayerbeta.exe",
     "robloxplayerlauncher.exe",
-    "windows10universal.exe",
+    "robloxplayerinstaller.exe",
 }
 
 
@@ -65,29 +71,67 @@ kernel32.OpenEventW.argtypes = (wt.DWORD, wt.BOOL, wt.LPCWSTR)
 kernel32.OpenEventW.restype = wt.HANDLE
 kernel32.SetEvent.argtypes = (wt.HANDLE,)
 kernel32.SetEvent.restype = wt.BOOL
+kernel32.ResetEvent.argtypes = (wt.HANDLE,)
+kernel32.ResetEvent.restype = wt.BOOL
 kernel32.WaitForSingleObject.argtypes = (wt.HANDLE, wt.DWORD)
 kernel32.WaitForSingleObject.restype = wt.DWORD
 
 
-def is_roblox_running() -> bool:
-    """Fast Win32 snapshot check for an active Roblox Player process (~0% CPU)."""
+def _snapshot_matching_pids(exe_names: set[str]) -> set[int]:
+    """Return PIDs of all processes whose executable name is in `exe_names`."""
+    pids: set[int] = set()
     snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if not snap or snap == INVALID_HANDLE_VALUE:
-        return False
+        return pids
     try:
         entry = PROCESSENTRY32W()
         entry.dwSize = ctypes.sizeof(PROCESSENTRY32W)
         if not kernel32.Process32FirstW(snap, ctypes.byref(entry)):
-            return False
+            return pids
         while True:
             exe = entry.szExeFile.lower()
-            if exe == "robloxplayerbeta.exe":
-                return True
+            if exe in exe_names:
+                pids.add(int(entry.th32ProcessID))
             if not kernel32.Process32NextW(snap, ctypes.byref(entry)):
                 break
-        return False
+        return pids
     finally:
         kernel32.CloseHandle(snap)
+
+
+def get_roblox_client_pids() -> set[int]:
+    """Return PIDs for active Roblox Player clients (desktop + UWP fallback)."""
+    pids = _snapshot_matching_pids(ROBLOX_CLIENT_EXES)
+    if not pids:
+        win = win32_input.find_roblox_window()
+        if win and win.hwnd:
+            pid = wt.DWORD(0)
+            win32_input.user32.GetWindowThreadProcessId(win.hwnd, ctypes.byref(pid))
+            if pid.value:
+                pids.add(int(pid.value))
+    return pids
+
+
+def is_roblox_running() -> bool:
+    """True when Roblox Player is actively running/playing."""
+    return bool(get_roblox_client_pids())
+
+
+def is_roblox_fully_closed() -> bool:
+    """True only when all Roblox client AND updater/launcher processes have exited."""
+    if _snapshot_matching_pids(ROBLOX_TRANSITION_EXES):
+        return False
+    if win32_input.find_roblox_window() is not None:
+        return False
+    return True
+
+
+def signal_manual_quit() -> None:
+    """Notify the background watcher that the user explicitly clicked Quit in the tray."""
+    h = kernel32.OpenEventW(EVENT_MODIFY_STATE, False, MANUAL_QUIT_EVENT_NAME)
+    if h:
+        kernel32.SetEvent(h)
+        kernel32.CloseHandle(h)
 
 
 class SingleInstanceGuard:
@@ -162,7 +206,11 @@ def start_watcher_daemon() -> bool:
     script = _get_project_root() / "bloxbar" / "roblox_launcher_daemon.py"
     if not script.exists():
         return False
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
+    flags = (
+        getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        | getattr(subprocess, "DETACHED_PROCESS", 0)
+        | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+    )
     try:
         subprocess.Popen(
             [str(pyw), str(script)],
@@ -192,7 +240,6 @@ def set_autolaunch_enabled(enabled: bool) -> bool:
         with winreg.OpenKey(
             winreg.HKEY_CURRENT_USER, RUN_REG_PATH, 0, winreg.KEY_SET_VALUE
         ) as key:
-            # Clean up legacy value name if present
             try:
                 winreg.DeleteValue(key, LEGACY_RUN_REG_VALUE)
             except FileNotFoundError:

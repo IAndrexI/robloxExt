@@ -13,4 +13,5 @@ if not exist ".venv\Scripts\python.exe" (
     ".venv\Scripts\pip.exe" install -r requirements.txt
 )
 
+start "" ".venv\Scripts\pythonw.exe" bloxbar\roblox_launcher_daemon.py
 start "" ".venv\Scripts\pythonw.exe" main.py

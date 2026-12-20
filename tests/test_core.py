@@ -123,9 +123,21 @@ class TestProcessLifecycleAndAI(unittest.TestCase):
             g1.release()
 
     def test_is_roblox_running_returns_bool(self) -> None:
-        from bloxbar.process_lifecycle import is_roblox_running
+        from bloxbar.process_lifecycle import (
+            get_roblox_client_pids,
+            is_roblox_fully_closed,
+            is_roblox_running,
+        )
 
-        self.assertIsInstance(is_roblox_running(), bool)
+        running = is_roblox_running()
+        closed = is_roblox_fully_closed()
+        pids = get_roblox_client_pids()
+        self.assertIsInstance(running, bool)
+        self.assertIsInstance(closed, bool)
+        self.assertIsInstance(pids, set)
+        if running:
+            self.assertFalse(closed)
+            self.assertTrue(len(pids) >= 1)
 
     def test_ai_outcome_analysis_and_numpy_policy(self) -> None:
         import numpy as np

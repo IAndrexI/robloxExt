@@ -24,6 +24,7 @@ from ..ai_recorder import GameplayRecorder
 from ..code_autofill import CodeAutoFiller
 from ..code_finder import CodeFinder
 from ..config import ConfigStore
+from ..hf_vlm import SHARED_HF_VLM
 from ..keybind_engine import KeybindEngine
 from ..macro_engine import AntiAfkEngine, AutoClicker, MacroEngine
 from .. import process_lifecycle
@@ -159,9 +160,9 @@ class ProtuBloxOverlay(QWidget):
         self._dock_timer.start()
         self._sync_dock_position(force_default=True)
 
-        # Auto-close timer when Roblox exits (6s grace survives server hops)
+        # Auto-close timer once Roblox is fully closed (4.5s grace survives updates/server hops)
         self._lifecycle_timer = QTimer(self)
-        self._lifecycle_timer.setInterval(2000)
+        self._lifecycle_timer.setInterval(1500)
         self._lifecycle_timer.timeout.connect(self._check_roblox_lifecycle)
         self._lifecycle_timer.start()
 
@@ -331,7 +332,7 @@ class ProtuBloxOverlay(QWidget):
 
         menu.addSeparator()
         quit_act = QAction("Quit ProtuBlox", self)
-        quit_act.triggered.connect(self.shutdown_and_quit)
+        quit_act.triggered.connect(lambda: self.shutdown_and_quit(manual=True))
         menu.addAction(quit_act)
 
         self.tray.setContextMenu(menu)
@@ -573,17 +574,21 @@ class ProtuBloxOverlay(QWidget):
             self._set_btn_state(self.quick_ai_btn)
 
     def _check_roblox_lifecycle(self) -> None:
-        running = process_lifecycle.is_roblox_running()
-        if running:
+        if process_lifecycle.is_roblox_running():
             self._roblox_seen_running = True
+            self._roblox_absent_ticks = 0
+            return
+        # Stay open while Roblox updater/launcher is mid-transition
+        if not process_lifecycle.is_roblox_fully_closed():
             self._roblox_absent_ticks = 0
             return
         if self._roblox_seen_running and (
             self.store.settings.auto_close_with_roblox or self._auto_launched
         ):
             self._roblox_absent_ticks += 1
+            # 3 ticks * 1.5s = 4.5s after Roblox is completely closed -> exit cleanly
             if self._roblox_absent_ticks >= 3:
-                self.shutdown_and_quit()
+                self.shutdown_and_quit(manual=False)
 
     def _toggle_macro_by_name(self, name: str) -> None:
         if self.macro_engine.is_playing and self.macro_engine.playing_name == name:
@@ -645,14 +650,19 @@ class ProtuBloxOverlay(QWidget):
             return
         super().mouseDoubleClickEvent(event)
 
-    def shutdown_and_quit(self) -> None:
+    def shutdown_and_quit(self, manual: bool = False) -> None:
         self._dock_timer.stop()
         self._lifecycle_timer.stop()
+        self.hide()
+        if manual:
+            process_lifecycle.signal_manual_quit()
         self.emergency_stop_all()
         self.antiafk.stop()
         self.keybind_engine.stop()
         self.watcher.stop()
+        SHARED_HF_VLM.unload()
         self.tray.hide()
+        self.close()
         QApplication.quit()
 
 

@@ -112,6 +112,22 @@ class MacrosTab(QWidget):
         self.interval_spin.valueChanged.connect(self._on_ac_opts_changed)
         row_ms.addWidget(self.interval_spin)
 
+        self.range_chk = QCheckBox("Range")
+        self.range_chk.setChecked(s.autoclick_use_range)
+        self.range_chk.setToolTip("Randomize interval between min and max ms for anti-bot humanization")
+        self.range_chk.toggled.connect(self._on_ac_opts_changed)
+        row_ms.addWidget(self.range_chk)
+
+        self.interval_max_spin = QDoubleSpinBox()
+        self.interval_max_spin.setRange(1.0, 10000.0)
+        self.interval_max_spin.setDecimals(1)
+        self.interval_max_spin.setSingleStep(1.0)
+        self.interval_max_spin.setSuffix(" ms")
+        self.interval_max_spin.setValue(max(1.0, float(s.autoclick_interval_max_ms)))
+        self.interval_max_spin.setVisible(s.autoclick_use_range)
+        self.interval_max_spin.valueChanged.connect(self._on_ac_opts_changed)
+        row_ms.addWidget(self.interval_max_spin)
+
         self.rate_lbl = QLabel("")
         self.rate_lbl.setObjectName("MutedLabel")
         row_ms.addWidget(self.rate_lbl)
@@ -215,6 +231,29 @@ class MacrosTab(QWidget):
         opts_row.addStretch(1)
         ctrl_lay.addLayout(opts_row)
 
+        jitter_row = QHBoxLayout()
+        jitter_row.addWidget(QLabel("Random Delay:"))
+        self.jitter_min_spin = QDoubleSpinBox()
+        self.jitter_min_spin.setRange(0.0, 5000.0)
+        self.jitter_min_spin.setDecimals(0)
+        self.jitter_min_spin.setSingleStep(5.0)
+        self.jitter_min_spin.setSuffix(" ms")
+        self.jitter_min_spin.setToolTip("Minimum random delay added to each macro step (anti-bot)")
+        self.jitter_min_spin.valueChanged.connect(self._save_selected_options)
+        jitter_row.addWidget(self.jitter_min_spin)
+
+        jitter_row.addWidget(QLabel("to"))
+        self.jitter_max_spin = QDoubleSpinBox()
+        self.jitter_max_spin.setRange(0.0, 5000.0)
+        self.jitter_max_spin.setDecimals(0)
+        self.jitter_max_spin.setSingleStep(5.0)
+        self.jitter_max_spin.setSuffix(" ms")
+        self.jitter_max_spin.setToolTip("Maximum random delay added to each macro step (anti-bot)")
+        self.jitter_max_spin.valueChanged.connect(self._save_selected_options)
+        jitter_row.addWidget(self.jitter_max_spin)
+        jitter_row.addStretch(1)
+        ctrl_lay.addLayout(jitter_row)
+
         btn_row = QHBoxLayout()
         self.play_btn = QPushButton("Play Macro")
         self.play_btn.setObjectName("SuccessBtn")
@@ -236,13 +275,24 @@ class MacrosTab(QWidget):
 
     def _update_rate_label(self) -> None:
         ms = max(1.0, float(self.interval_spin.value()))
-        rate = 1000.0 / ms
-        self.rate_lbl.setText(f"({rate:.0f}/s)" if rate >= 10 else f"({rate:.1f}/s)")
+        if self.range_chk.isChecked():
+            hi = max(1.0, float(self.interval_max_spin.value()))
+            lo, hi_v = min(ms, hi), max(ms, hi)
+            self.rate_lbl.setText(f"({lo:.0f}-{hi_v:.0f} ms)")
+        else:
+            rate = 1000.0 / ms
+            self.rate_lbl.setText(f"({rate:.0f}/s)" if rate >= 10 else f"({rate:.1f}/s)")
 
     def _on_ac_opts_changed(self) -> None:
         s = self.store.settings
         ms = max(1.0, float(self.interval_spin.value()))
+        use_range = self.range_chk.isChecked()
+        max_ms = max(1.0, float(self.interval_max_spin.value()))
+        self.interval_max_spin.setVisible(use_range)
+
         s.autoclick_interval_ms = ms
+        s.autoclick_interval_max_ms = max_ms
+        s.autoclick_use_range = use_range
         s.autoclick_cps = round(1000.0 / ms, 1)
         sel = self.input_combo.currentData()
         is_kb = sel == "keyboard"
@@ -252,6 +302,8 @@ class MacrosTab(QWidget):
             s.autoclick_button = str(sel).split("_", 1)[1]
 
         self.autoclicker.interval_ms = ms
+        self.autoclicker.interval_max_ms = max_ms
+        self.autoclicker.use_range = use_range
         self.autoclicker.input_type = s.autoclick_input_type
         self.autoclicker.button = s.autoclick_button
         self._update_rate_label()
@@ -291,8 +343,9 @@ class MacrosTab(QWidget):
         for name, m in self.store.macros.items():
             total_dur = sum(float(e.get("delay", 0.0)) for e in m.events)
             loop_txt = "Forever" if m.loop_count == 0 else f"{m.loop_count}x"
+            jit_txt = f"  |  +{int(m.jitter_min_ms)}-{int(m.jitter_max_ms)}ms" if m.jitter_max_ms > 0 else ""
             item = QListWidgetItem(
-                f"{name}  |  {len(m.events)} steps ({total_dur:.1f}s)  |  {m.speed:.2g}x / {loop_txt}"
+                f"{name}  |  {len(m.events)} steps ({total_dur:.1f}s)  |  {m.speed:.2g}x / {loop_txt}{jit_txt}"
             )
             item.setData(256, name)
             self.macro_list.addItem(item)
@@ -315,15 +368,23 @@ class MacrosTab(QWidget):
         enabled = m is not None
         self.speed_spin.setEnabled(enabled)
         self.loop_spin.setEnabled(enabled)
+        self.jitter_min_spin.setEnabled(enabled)
+        self.jitter_max_spin.setEnabled(enabled)
         self.play_btn.setEnabled(enabled)
         self.delete_btn.setEnabled(enabled)
         if m:
             self.speed_spin.blockSignals(True)
             self.loop_spin.blockSignals(True)
+            self.jitter_min_spin.blockSignals(True)
+            self.jitter_max_spin.blockSignals(True)
             self.speed_spin.setValue(m.speed)
             self.loop_spin.setValue(m.loop_count)
+            self.jitter_min_spin.setValue(m.jitter_min_ms)
+            self.jitter_max_spin.setValue(m.jitter_max_ms)
             self.speed_spin.blockSignals(False)
             self.loop_spin.blockSignals(False)
+            self.jitter_min_spin.blockSignals(False)
+            self.jitter_max_spin.blockSignals(False)
 
     def _save_selected_options(self) -> None:
         name = self._selected_macro_name()
@@ -332,6 +393,8 @@ class MacrosTab(QWidget):
         m = self.store.macros[name]
         m.speed = round(self.speed_spin.value(), 2)
         m.loop_count = int(self.loop_spin.value())
+        m.jitter_min_ms = float(self.jitter_min_spin.value())
+        m.jitter_max_ms = float(self.jitter_max_spin.value())
         self.store.save()
         self.refresh_list(select_name=name)
 

@@ -99,6 +99,8 @@ class ProtuBloxOverlay(QWidget):
             on_state_changed=lambda active: self._sig_autoclick_state.emit(active)
         )
         self.autoclicker.interval_ms = self.store.settings.autoclick_interval_ms
+        self.autoclicker.interval_max_ms = self.store.settings.autoclick_interval_max_ms
+        self.autoclicker.use_range = self.store.settings.autoclick_use_range
         self.autoclicker.input_type = self.store.settings.autoclick_input_type
         self.autoclicker.cps = self.store.settings.autoclick_cps
         self.autoclicker.button = self.store.settings.autoclick_button

@@ -28,6 +28,8 @@ class MacroData:
     loop_count: int = 1  # 0 = infinite until stopped
     speed: float = 1.0
     record_mouse_moves: bool = False
+    jitter_min_ms: float = 0.0
+    jitter_max_ms: float = 0.0
 
 
 @dataclass
@@ -49,6 +51,8 @@ class AppSettings:
     toggle_menu_key: str = "f9"
     autoclick_cps: float = 12.0
     autoclick_interval_ms: float = 80.0  # down to 1.0 ms (1000/sec)
+    autoclick_interval_max_ms: float = 120.0
+    autoclick_use_range: bool = False
     autoclick_input_type: str = "mouse_left"  # "mouse_left", "mouse_right", "mouse_middle", or keyboard key e.g. "space", "e"
     autoclick_button: str = "left"  # legacy alias
     autoclick_hotkey: str = "f6"
@@ -113,6 +117,8 @@ class ConfigStore:
                 loop_count=int(m.get("loop_count", 1)),
                 speed=float(m.get("speed", 1.0)),
                 record_mouse_moves=bool(m.get("record_mouse_moves", False)),
+                jitter_min_ms=float(m.get("jitter_min_ms", 0.0)),
+                jitter_max_ms=float(m.get("jitter_max_ms", 0.0)),
             )
 
         self.keybinds = []

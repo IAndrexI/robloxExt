@@ -232,6 +232,10 @@ class MacroEngine:
     def _playback_worker(self, macro: MacroData) -> None:
         speed = max(0.1, min(10.0, float(macro.speed or 1.0)))
         loops = int(macro.loop_count)
+        j_min = max(0.0, float(getattr(macro, "jitter_min_ms", 0.0)))
+        j_max = max(0.0, float(getattr(macro, "jitter_max_ms", 0.0)))
+        has_jitter = (j_max > 0.0) or (j_min > 0.0)
+        lo_s, hi_s = (min(j_min, j_max) / 1000.0, max(j_min, j_max) / 1000.0)
         held_keys: set[str] = set()
         held_buttons: set[str] = set()
 
@@ -242,6 +246,8 @@ class MacroEngine:
                     break
                 for ev in macro.events:
                     delay = float(ev.get("delay", 0.0)) / speed
+                    if has_jitter:
+                        delay += random.uniform(lo_s, hi_s)
                     if not self._sleep_interruptible(delay):
                         break
                     kind = ev.get("kind", "")
@@ -273,7 +279,8 @@ class MacroEngine:
                             win32_input.move_mouse(x, y)
                 iteration += 1
                 if loops == 0 or iteration < loops:
-                    if not self._sleep_interruptible(0.05):
+                    between = 0.05 + (random.uniform(lo_s, hi_s) if has_jitter else 0.0)
+                    if not self._sleep_interruptible(between):
                         break
         finally:
             for k in list(held_keys):
@@ -291,6 +298,8 @@ class AutoClicker:
     def __init__(self, on_state_changed: Callable[[bool], None] | None = None) -> None:
         self._on_state_changed = on_state_changed
         self.interval_ms: float = 80.0  # 1.0 ms (1000/s) to 10000.0 ms
+        self.interval_max_ms: float = 120.0
+        self.use_range: bool = False
         self.input_type: str = "mouse_left"  # "mouse_left", "mouse_right", "mouse_middle", or key name
         self.cps: float = 12.0
         self.button: str = "left"
@@ -338,9 +347,17 @@ class AutoClicker:
         else:
             self._stop.wait(seconds)
 
+    def next_interval_ms(self) -> float:
+        base = max(1.0, min(10000.0, float(self.interval_ms or (1000.0 / max(1.0, self.cps)))))
+        if not self.use_range:
+            return base
+        hi_raw = max(1.0, min(10000.0, float(self.interval_max_ms or base)))
+        lo, hi = min(base, hi_raw), max(base, hi_raw)
+        return random.uniform(lo, hi)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
-            ms = max(1.0, min(10000.0, float(self.interval_ms or (1000.0 / max(1.0, self.cps)))))
+            ms = self.next_interval_ms()
             interval = ms / 1000.0
 
             # Always route strictly to Roblox (SendInput when focused, PostMessageW when backgrounded)

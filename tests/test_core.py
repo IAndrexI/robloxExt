@@ -267,6 +267,28 @@ class TestProcessLifecycleAndAI(unittest.TestCase):
         afk.macro_name = "Test"
         self.assertEqual(afk.macro_name, "Test")
 
+    def test_interval_range_and_macro_jitter_persistence(self) -> None:
+        from bloxbar.macro_engine import AutoClicker
+
+        ac = AutoClicker()
+        ac.interval_ms = 40.0
+        ac.interval_max_ms = 90.0
+        ac.use_range = True
+        samples = [ac.next_interval_ms() for _ in range(30)]
+        self.assertTrue(all(40.0 <= s <= 90.0 for s in samples))
+        self.assertGreater(len(set(round(s, 2) for s in samples)), 1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "cfg.json"
+            st = ConfigStore(cfg)
+            st.macros["JitMacro"] = MacroData(
+                name="JitMacro", events=[], jitter_min_ms=15.0, jitter_max_ms=65.0
+            )
+            st.save()
+            st2 = ConfigStore(cfg)
+            self.assertEqual(st2.macros["JitMacro"].jitter_min_ms, 15.0)
+            self.assertEqual(st2.macros["JitMacro"].jitter_max_ms, 65.0)
+
 
 if __name__ == "__main__":
     unittest.main()

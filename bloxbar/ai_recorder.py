@@ -11,6 +11,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+import cv2
 import mss
 import numpy as np
 from PIL import Image
@@ -124,11 +125,13 @@ def capture_roblox_frame(
         }
 
     raw = sct.grab(region)
-    img = Image.frombytes("RGB", raw.size, raw.rgb)
-    small = img.resize(size, Image.Resampling.BILINEAR)
-    arr = np.asarray(small, dtype=np.uint8)
+    # Fast BGRA -> RGB + cv2.resize so 30 FPS recording has minimal CPU overhead
+    bgra = np.asarray(raw, dtype=np.uint8)
+    rgb = cv2.cvtColor(bgra, cv2.COLOR_BGRA2RGB)
+    arr = cv2.resize(rgb, size, interpolation=cv2.INTER_LINEAR)
     if return_pil:
-        keyframe = img.resize((768, 432), Image.Resampling.BILINEAR)
+        kf_rgb = cv2.resize(rgb, (768, 432), interpolation=cv2.INTER_LINEAR)
+        keyframe = Image.fromarray(kf_rgb)
         return arr, win, keyframe
     return arr, win, None
 
@@ -352,9 +355,11 @@ class GameplayRecorder:
         self,
         on_progress: Callable[[int, float], None] | None = None,
         on_finished: Callable[[str, DemoAnalysis], None] | None = None,
+        on_observation: Callable[[str], None] | None = None,
     ) -> None:
         self._on_progress = on_progress
         self._on_finished = on_finished
+        self._on_observation = on_observation
         self._recording = False
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -388,7 +393,7 @@ class GameplayRecorder:
             return
         self._demo_name = demo_name.strip() or f"{game_name} Demo"
         self._game_name = game_name or "Roblox Game"
-        self._fps = max(2, min(10, int(fps)))
+        self._fps = max(1, min(30, int(fps)))
         self._roblox_only = roblox_only
 
         with self._lock:
@@ -480,6 +485,8 @@ class GameplayRecorder:
 
         interval = 1.0 / float(self._fps)
         t_start = time.perf_counter()
+        last_obs_ts = 0.0
+        prev_frame: np.ndarray | None = None
 
         with mss.mss() as sct:
             while not self._stop_event.is_set():
@@ -508,6 +515,28 @@ class GameplayRecorder:
                     if idx is not None:
                         vec[idx] = 1.0
 
+                vis_d, hud_d = (0.0, 0.0)
+                if prev_frame is not None:
+                    vis_d, hud_d = compute_frame_deltas(prev_frame, frame)
+                prev_frame = frame
+
+                now_obs = time.perf_counter()
+                if self._on_observation and (now_obs - last_obs_ts >= 1.5 or pil_kf is not None):
+                    last_obs_ts = now_obs
+                    act_list = sorted(active) if active else ["observing"]
+                    eff_fps = len(frames_list) / max(0.2, now_obs - t_start)
+                    msg = (
+                        f"[t={now_obs - t_start:.1f}s | {eff_fps:.1f} FPS] "
+                        f"Inputs: {', '.join(act_list)} | "
+                        f"Motion: {vis_d * 100:.1f}% | HUD Δ: {hud_d * 100:.1f}%"
+                    )
+                    try:
+                        self._on_observation(msg)
+                    except Exception:
+                        pass
+                    if pil_kf is not None:
+                        self._emit_ocr_observation(pil_kf)
+
                 if pil_kf is not None:
                     keyframes_b64.append(encode_image_b64(pil_kf, quality=78))
                     elapsed_now = round(time.perf_counter() - t_start, 1)
@@ -528,8 +557,8 @@ class GameplayRecorder:
                     except Exception:
                         pass
 
-                # Cap single demo at 900 frames (~3.5 minutes at 4 FPS) to keep RAM/VRAM lean
-                if len(frames_list) >= 900:
+                # Cap single demo at 3600 frames (~2 min at 30 FPS) to keep RAM/VRAM lean
+                if len(frames_list) >= 3600:
                     self._stop_event.set()
                     break
 
@@ -569,3 +598,24 @@ class GameplayRecorder:
                 self._on_finished(saved_path.stem, analysis)
             except Exception:
                 pass
+
+    def _emit_ocr_observation(self, pil_kf: Image.Image) -> None:
+        """Read visible Roblox UI text in a background thread so recording never drops FPS."""
+        if not self._on_observation:
+            return
+
+        def _ocr_worker() -> None:
+            try:
+                from .code_autofill import CodeAutoFiller
+
+                if not hasattr(self, "_obs_ocr"):
+                    self._obs_ocr = CodeAutoFiller()
+                bgr = cv2.cvtColor(np.asarray(pil_kf, dtype=np.uint8), cv2.COLOR_RGB2BGR)
+                boxes = self._obs_ocr._run_ocr(bgr)
+                texts = [b.text for b in boxes if b.score >= 0.55 and b.cy > 40][:5]
+                if texts and self._on_observation:
+                    self._on_observation(f"AI sees UI text: {texts}")
+            except Exception:
+                pass
+
+        threading.Thread(target=_ocr_worker, name="RecObsOCR", daemon=True).start()

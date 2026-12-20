@@ -8,10 +8,12 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QFileDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -54,6 +56,7 @@ class AIAgentTab(QWidget):
     _sig_agent_state = Signal(bool)
     _sig_vlm_status = Signal(str)
     _sig_vlm_done = Signal(str)
+    _sig_observation = Signal(str)
 
     def __init__(
         self,
@@ -80,6 +83,7 @@ class AIAgentTab(QWidget):
         self._sig_agent_state.connect(self._on_agent_state)
         self._sig_vlm_status.connect(self._on_agent_status)
         self._sig_vlm_done.connect(self._on_vlm_done)
+        self._sig_observation.connect(self._append_log)
 
         self._build_ui()
         self.refresh_demos()
@@ -95,8 +99,12 @@ class AIAgentTab(QWidget):
     def handle_rec_finished(self, stem: str, analysis: DemoAnalysis) -> None:
         self._sig_rec_finished.emit(stem, analysis)
 
+    def handle_rec_observation(self, text: str) -> None:
+        self._sig_observation.emit(text)
+
     def handle_agent_status(self, msg: str) -> None:
         self._sig_agent_status.emit(msg)
+        self._sig_observation.emit(msg)
 
     def handle_agent_state(self, running: bool) -> None:
         self._sig_agent_state.emit(running)
@@ -149,19 +157,32 @@ class AIAgentTab(QWidget):
         gpu_lay.addLayout(backend_row)
 
         hf_row = QHBoxLayout()
-        hf_row.addWidget(QLabel("HF Model:"))
+        hf_row.addWidget(QLabel("Model:"))
         self.hf_model_combo = QComboBox()
+        self.hf_model_combo.setEditable(True)
+        self.hf_model_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         for repo_id, label in HF_VLM_PRESETS:
             self.hf_model_combo.addItem(label, repo_id)
+        for custom_m in s.ai_custom_models:
+            if custom_m and self.hf_model_combo.findData(custom_m) < 0:
+                self.hf_model_combo.addItem(f"Custom: {custom_m}", custom_m)
         hf_idx = self.hf_model_combo.findData(s.ai_hf_model)
         if hf_idx >= 0:
             self.hf_model_combo.setCurrentIndex(hf_idx)
+        elif s.ai_hf_model:
+            self.hf_model_combo.setEditText(s.ai_hf_model)
         self.hf_model_combo.currentIndexChanged.connect(self._on_ai_settings_changed)
+        self.hf_model_combo.editTextChanged.connect(self._on_ai_settings_changed)
         hf_row.addWidget(self.hf_model_combo, 1)
 
-        self.quant4_chk = QCheckBox("4-bit VRAM")
+        self.browse_model_btn = QPushButton("Browse...")
+        self.browse_model_btn.setToolTip("Select your own local Hugging Face / PyTorch model folder")
+        self.browse_model_btn.clicked.connect(self._browse_local_model)
+        hf_row.addWidget(self.browse_model_btn)
+
+        self.quant4_chk = QCheckBox("4-bit")
         self.quant4_chk.setChecked(s.ai_hf_4bit)
-        self.quant4_chk.setToolTip("Runs Qwen3-VL-8B in ~6.5 GB VRAM on 16GB GPUs so Roblox stays smooth")
+        self.quant4_chk.setToolTip("Runs 8B models in ~6.5 GB VRAM on 16GB GPUs so Roblox stays smooth")
         self.quant4_chk.toggled.connect(self._on_ai_settings_changed)
         hf_row.addWidget(self.quant4_chk)
 
@@ -202,10 +223,11 @@ class AIAgentTab(QWidget):
         obs_lay.addWidget(self.goal_input)
 
         obs_row2 = QHBoxLayout()
-        obs_row2.addWidget(QLabel("Sample FPS:"))
+        obs_row2.addWidget(QLabel("Capture FPS:"))
         self.fps_spin = QSpinBox()
-        self.fps_spin.setRange(2, 8)
-        self.fps_spin.setValue(s.ai_capture_fps)
+        self.fps_spin.setRange(1, 30)
+        self.fps_spin.setSuffix(" FPS")
+        self.fps_spin.setValue(max(1, min(30, int(s.ai_capture_fps))))
         self.fps_spin.valueChanged.connect(self._on_ai_settings_changed)
         obs_row2.addWidget(self.fps_spin)
 
@@ -292,6 +314,17 @@ class AIAgentTab(QWidget):
         self.live_status_lbl.setWordWrap(True)
         run_lay.addWidget(self.live_status_lbl)
 
+        log_hdr = QLabel("Live AI Vision & Understanding Log")
+        log_hdr.setObjectName("SectionTitle")
+        run_lay.addWidget(log_hdr)
+
+        self.obs_log = QPlainTextEdit()
+        self.obs_log.setReadOnly(True)
+        self.obs_log.setMaximumBlockCount(120)
+        self.obs_log.setFixedHeight(96)
+        self.obs_log.setPlaceholderText("While recording or running AI, live observations of what the AI sees and understands appear here...")
+        run_lay.addWidget(self.obs_log)
+
         root.addWidget(run_card)
         root.addStretch(1)
 
@@ -318,11 +351,36 @@ class AIAgentTab(QWidget):
             self.hw_badge.setText("CPU Mode (run install_gpu.bat for GPU)")
         self._on_demo_selected()
 
+    def _append_log(self, text: str) -> None:
+        if not text:
+            return
+        self.obs_log.appendPlainText(text)
+
+    def _selected_hf_model_id(self) -> str:
+        idx = self.hf_model_combo.currentIndex()
+        txt = self.hf_model_combo.currentText().strip()
+        if idx >= 0 and self.hf_model_combo.itemText(idx) == txt:
+            data = self.hf_model_combo.itemData(idx)
+            if data:
+                return str(data)
+        return txt or "Qwen/Qwen3-VL-8B-Instruct"
+
+    def _browse_local_model(self) -> None:
+        folder = QFileDialog.getExistingDirectory(self, "Select Local Model Folder")
+        if not folder:
+            return
+        if folder not in self.store.settings.ai_custom_models:
+            self.store.settings.ai_custom_models.append(folder)
+        if self.hf_model_combo.findData(folder) < 0:
+            self.hf_model_combo.addItem(f"Local: {folder}", folder)
+        self.hf_model_combo.setCurrentIndex(self.hf_model_combo.findData(folder))
+        self._on_ai_settings_changed()
+
     def _on_ai_settings_changed(self) -> None:
         s = self.store.settings
         s.ai_gpu_enabled = self.gpu_chk.isChecked()
         s.ai_backend = self.backend_combo.currentData() or "hf_vlm"
-        s.ai_hf_model = self.hf_model_combo.currentData() or "Qwen/Qwen3-VL-8B-Instruct"
+        s.ai_hf_model = self._selected_hf_model_id()
         s.ai_hf_4bit = self.quant4_chk.isChecked()
         s.ai_capture_fps = int(self.fps_spin.value())
         s.ai_roblox_only = self.roblox_only_chk.isChecked()

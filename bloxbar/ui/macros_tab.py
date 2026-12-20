@@ -1,10 +1,11 @@
-"""Macros tab: record, save, loop, speed-adjust, and play keyboard/mouse macros."""
+"""Macros tab: merged 1ms Auto-Clicker/Keyer + Macro Recorder, Looper, and Playback."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFrame,
     QHBoxLayout,
@@ -13,29 +14,46 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QScrollArea,
     QSpinBox,
     QVBoxLayout,
     QWidget,
 )
 
 from ..config import ConfigStore, MacroData
-from ..macro_engine import MacroEngine
+from ..keybind_engine import KeybindEngine
+from ..macro_engine import AutoClicker, MacroEngine
+from .keybinds_tab import format_key_label
 
 
 class MacrosTab(QWidget):
-    """Macro recorder, manager, and playback controls."""
+    """Merged Auto-Clicker / Auto-Keyer (down to 1 ms) and Macro Recorder/Player."""
 
     macros_updated = Signal()
     _state_signal = Signal(str)
     _count_signal = Signal(int)
+    _autoclick_ui_sig = Signal(bool)
+    _captured_key_sig = Signal(str)
+    _captured_hotkey_sig = Signal(str)
 
-    def __init__(self, store: ConfigStore, engine: MacroEngine) -> None:
+    def __init__(
+        self,
+        store: ConfigStore,
+        engine: MacroEngine,
+        autoclicker: AutoClicker,
+        keybind_engine: KeybindEngine,
+    ) -> None:
         super().__init__()
         self.store = store
         self.engine = engine
+        self.autoclicker = autoclicker
+        self.keybind_engine = keybind_engine
 
         self._state_signal.connect(self._apply_engine_state)
         self._count_signal.connect(self._update_record_count)
+        self._autoclick_ui_sig.connect(self._update_autoclick_btn)
+        self._captured_key_sig.connect(self._apply_captured_input_key)
+        self._captured_hotkey_sig.connect(self._apply_captured_hotkey)
 
         self._build_ui()
         self.refresh_list()
@@ -46,12 +64,91 @@ class MacrosTab(QWidget):
     def on_record_count(self, count: int) -> None:
         self._count_signal.emit(count)
 
+    def on_autoclick_changed(self, active: bool) -> None:
+        self._autoclick_ui_sig.emit(active)
+
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(10, 6, 10, 10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(6, 4, 6, 8)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+
+        content = QWidget()
+        root = QVBoxLayout(content)
+        root.setContentsMargins(4, 2, 6, 4)
         root.setSpacing(8)
 
-        # Recorder card
+        s = self.store.settings
+
+        # --- Card 1: Auto-Clicker & Auto-Keyer (down to 1 ms, Roblox-only) ---
+        ac_card = QFrame()
+        ac_card.setObjectName("Card")
+        ac_lay = QVBoxLayout(ac_card)
+        ac_lay.setContentsMargins(10, 8, 10, 8)
+        ac_lay.setSpacing(6)
+
+        ac_hdr = QHBoxLayout()
+        t1 = QLabel("Auto-Clicker & Keyer (Roblox-Only)")
+        t1.setObjectName("SectionTitle")
+        ac_hdr.addWidget(t1)
+        ac_hdr.addStretch(1)
+        self.ac_toggle_btn = QPushButton("OFF")
+        self.ac_toggle_btn.setFixedWidth(74)
+        self.ac_toggle_btn.clicked.connect(lambda: self.autoclicker.toggle())
+        ac_hdr.addWidget(self.ac_toggle_btn)
+        ac_lay.addLayout(ac_hdr)
+
+        row_ms = QHBoxLayout()
+        row_ms.addWidget(QLabel("Interval:"))
+        self.interval_spin = QDoubleSpinBox()
+        self.interval_spin.setRange(1.0, 10000.0)
+        self.interval_spin.setDecimals(1)
+        self.interval_spin.setSingleStep(1.0)
+        self.interval_spin.setSuffix(" ms")
+        self.interval_spin.setValue(max(1.0, float(s.autoclick_interval_ms)))
+        self.interval_spin.setToolTip("1.0 ms = 1,000 inputs/sec")
+        self.interval_spin.valueChanged.connect(self._on_ac_opts_changed)
+        row_ms.addWidget(self.interval_spin)
+
+        self.rate_lbl = QLabel("")
+        self.rate_lbl.setObjectName("MutedLabel")
+        row_ms.addWidget(self.rate_lbl)
+
+        row_ms.addStretch(1)
+        row_ms.addWidget(QLabel("Hotkey:"))
+        self.ac_hotkey_btn = QPushButton(format_key_label(s.autoclick_hotkey))
+        self.ac_hotkey_btn.clicked.connect(self._capture_hotkey)
+        row_ms.addWidget(self.ac_hotkey_btn)
+        ac_lay.addLayout(row_ms)
+
+        row_inp = QHBoxLayout()
+        row_inp.addWidget(QLabel("Input:"))
+        self.input_combo = QComboBox()
+        self.input_combo.addItem("Mouse Left Click", "mouse_left")
+        self.input_combo.addItem("Mouse Right Click", "mouse_right")
+        self.input_combo.addItem("Mouse Middle Click", "mouse_middle")
+        self.input_combo.addItem("Keyboard Key...", "keyboard")
+        cur_inp = (s.autoclick_input_type or "mouse_left").lower()
+        if cur_inp in ("mouse_left", "mouse_right", "mouse_middle"):
+            self.input_combo.setCurrentIndex(self.input_combo.findData(cur_inp))
+            self._custom_key = "space"
+        else:
+            self.input_combo.setCurrentIndex(self.input_combo.findData("keyboard"))
+            self._custom_key = cur_inp
+        self.input_combo.currentIndexChanged.connect(self._on_ac_opts_changed)
+        row_inp.addWidget(self.input_combo, 1)
+
+        self.pick_key_btn = QPushButton(f"Key: {format_key_label(self._custom_key)}")
+        self.pick_key_btn.clicked.connect(self._capture_input_key)
+        self.pick_key_btn.setVisible(self.input_combo.currentData() == "keyboard")
+        row_inp.addWidget(self.pick_key_btn)
+        ac_lay.addLayout(row_inp)
+
+        root.addWidget(ac_card)
+
+        # --- Card 2: Macro Recorder ---
         rec_card = QFrame()
         rec_card.setObjectName("Card")
         rec_lay = QVBoxLayout(rec_card)
@@ -81,16 +178,17 @@ class MacrosTab(QWidget):
 
         root.addWidget(rec_card)
 
-        # Saved macros list
-        title_lbl = QLabel("Saved Macros")
+        # --- Saved Macros List ---
+        title_lbl = QLabel("Saved Macros (Plays inside Roblox even in background)")
         title_lbl.setObjectName("SectionTitle")
         root.addWidget(title_lbl)
 
         self.macro_list = QListWidget()
+        self.macro_list.setMinimumHeight(90)
         self.macro_list.currentItemChanged.connect(self._on_selection_changed)
         root.addWidget(self.macro_list, 1)
 
-        # Playback controls card for selected macro
+        # --- Playback Controls ---
         ctrl_card = QFrame()
         ctrl_card.setObjectName("Card")
         ctrl_lay = QVBoxLayout(ctrl_card)
@@ -129,6 +227,62 @@ class MacrosTab(QWidget):
         ctrl_lay.addLayout(btn_row)
 
         root.addWidget(ctrl_card)
+
+        scroll.setWidget(content)
+        outer.addWidget(scroll)
+
+        self._update_rate_label()
+        self._update_autoclick_btn(self.autoclicker.active)
+
+    def _update_rate_label(self) -> None:
+        ms = max(1.0, float(self.interval_spin.value()))
+        rate = 1000.0 / ms
+        self.rate_lbl.setText(f"({rate:.0f}/s)" if rate >= 10 else f"({rate:.1f}/s)")
+
+    def _on_ac_opts_changed(self) -> None:
+        s = self.store.settings
+        ms = max(1.0, float(self.interval_spin.value()))
+        s.autoclick_interval_ms = ms
+        s.autoclick_cps = round(1000.0 / ms, 1)
+        sel = self.input_combo.currentData()
+        is_kb = sel == "keyboard"
+        self.pick_key_btn.setVisible(is_kb)
+        s.autoclick_input_type = self._custom_key if is_kb else str(sel)
+        if not is_kb and "_" in str(sel):
+            s.autoclick_button = str(sel).split("_", 1)[1]
+
+        self.autoclicker.interval_ms = ms
+        self.autoclicker.input_type = s.autoclick_input_type
+        self.autoclicker.button = s.autoclick_button
+        self._update_rate_label()
+        self.store.save()
+
+    def _capture_input_key(self) -> None:
+        self.pick_key_btn.setText("Press any key...")
+        self.keybind_engine.start_capture(lambda tok: self._captured_key_sig.emit(tok))
+
+    def _apply_captured_input_key(self, token: str) -> None:
+        if token.startswith("mouse_"):
+            self.pick_key_btn.setText("Pick keyboard key...")
+            return
+        self._custom_key = token
+        self.pick_key_btn.setText(f"Key: {format_key_label(token)}")
+        self._on_ac_opts_changed()
+
+    def _capture_hotkey(self) -> None:
+        self.ac_hotkey_btn.setText("Press key...")
+        self.keybind_engine.start_capture(lambda tok: self._captured_hotkey_sig.emit(tok))
+
+    def _apply_captured_hotkey(self, token: str) -> None:
+        self.store.settings.autoclick_hotkey = token
+        self.store.save()
+        self.ac_hotkey_btn.setText(format_key_label(token))
+
+    def _update_autoclick_btn(self, active: bool) -> None:
+        self.ac_toggle_btn.setText("ON" if active else "OFF")
+        self.ac_toggle_btn.setObjectName("SuccessBtn" if active else "")
+        self.ac_toggle_btn.style().unpolish(self.ac_toggle_btn)
+        self.ac_toggle_btn.style().polish(self.ac_toggle_btn)
 
     def refresh_list(self, select_name: str | None = None) -> None:
         current = select_name or self._selected_macro_name()

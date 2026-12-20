@@ -10,6 +10,7 @@ import os
 import re
 import threading
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 from PIL import Image
@@ -20,6 +21,8 @@ HF_VLM_PRESETS: list[tuple[str, str]] = [
     ("Qwen/Qwen3-VL-8B-Instruct", "Qwen3-VL-8B (Best for RTX 5080 16GB, 4-bit)"),
     ("Qwen/Qwen3-VL-4B-Instruct", "Qwen3-VL-4B (Faster Realtime, 4-bit / BF16)"),
     ("Qwen/Qwen2.5-VL-7B-Instruct", "Qwen2.5-VL-7B (Classic GUI Agent, 4-bit)"),
+    ("OpenGVLab/InternVL3-8B", "InternVL3-8B (Open-Source Vision-Language)"),
+    ("google/gemma-3-12b-it", "Gemma 3 12B IT (Google Multimodal)"),
 ]
 
 
@@ -122,18 +125,24 @@ class HFGameplayVLM:
         if not has_tf:
             raise RuntimeError("Hugging Face transformers/accelerate not installed.")
 
+        is_local_dir = Path(model_id).exists()
         quant_str = "4-bit NF4 CUDA" if (cuda_ok and use_4bit and has_bnb) else ("BF16 CUDA" if cuda_ok else "CPU")
         if on_status:
-            on_status(f"Loading {model_id} ({quant_str}) — first download may take a few minutes...")
+            src_kind = "local folder" if is_local_dir else "Hugging Face"
+            on_status(f"Loading {model_id} from {src_kind} ({quant_str})...")
 
         processor = AutoProcessor.from_pretrained(
             model_id,
             min_pixels=256 * 28 * 28,
             max_pixels=640 * 28 * 28,
+            local_files_only=is_local_dir,
+            trust_remote_code=True,
         )
 
         load_kwargs: dict[str, Any] = {
             "low_cpu_mem_usage": True,
+            "local_files_only": is_local_dir,
+            "trust_remote_code": True,
         }
         if cuda_ok:
             if use_4bit and has_bnb:

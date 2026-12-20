@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import threading
 import time
 from typing import Any, Callable
@@ -248,38 +249,49 @@ class MacroEngine:
                     x = int(ev.get("x", 0))
                     y = int(ev.get("y", 0))
                     if kind == "key_down":
-                        if win32_input.key_down(key):
+                        if win32_input.send_key_down_roblox(key):
                             held_keys.add(key)
                     elif kind == "key_up":
-                        win32_input.key_up(key)
+                        win32_input.send_key_up_roblox(key)
                         held_keys.discard(key)
                     elif kind == "mouse_down":
-                        win32_input.mouse_down(key or "left", x if (x or y) else None, y if (x or y) else None)
+                        win32_input.send_mouse_down_roblox(
+                            key or "left",
+                            x if (x or y) else None,
+                            y if (x or y) else None,
+                        )
                         held_buttons.add(key or "left")
                     elif kind == "mouse_up":
-                        win32_input.mouse_up(key or "left", x if (x or y) else None, y if (x or y) else None)
+                        win32_input.send_mouse_up_roblox(
+                            key or "left",
+                            x if (x or y) else None,
+                            y if (x or y) else None,
+                        )
                         held_buttons.discard(key or "left")
                     elif kind == "mouse_move":
-                        win32_input.move_mouse(x, y)
+                        if win32_input.is_roblox_foreground():
+                            win32_input.move_mouse(x, y)
                 iteration += 1
                 if loops == 0 or iteration < loops:
                     if not self._sleep_interruptible(0.05):
                         break
         finally:
             for k in list(held_keys):
-                win32_input.key_up(k)
+                win32_input.send_key_up_roblox(k)
             for b in list(held_buttons):
-                win32_input.mouse_up(b)
+                win32_input.send_mouse_up_roblox(b)
             self._playing = False
             self._playing_name = ""
             self._emit_state("idle")
 
 
 class AutoClicker:
-    """High-precision background auto-clicker with optional Roblox-only window guard."""
+    """High-precision background auto-clicker & auto-keyer (down to 1 ms, Roblox-only)."""
 
     def __init__(self, on_state_changed: Callable[[bool], None] | None = None) -> None:
         self._on_state_changed = on_state_changed
+        self.interval_ms: float = 80.0  # 1.0 ms (1000/s) to 10000.0 ms
+        self.input_type: str = "mouse_left"  # "mouse_left", "mouse_right", "mouse_middle", or key name
         self.cps: float = 12.0
         self.button: str = "left"
         self.roblox_only: bool = True
@@ -318,23 +330,48 @@ class AutoClicker:
             self.start()
         return self._active
 
+    def _precise_wait(self, seconds: float) -> None:
+        if seconds <= 0.015:
+            end = time.perf_counter() + seconds
+            while not self._stop.is_set() and time.perf_counter() < end:
+                pass
+        else:
+            self._stop.wait(seconds)
+
     def _loop(self) -> None:
         while not self._stop.is_set():
-            interval = 1.0 / max(1.0, min(60.0, self.cps))
-            if not self.roblox_only or win32_input.is_roblox_foreground():
-                win32_input.mouse_click(self.button)
-                self._stop.wait(interval)
+            ms = max(1.0, min(10000.0, float(self.interval_ms or (1000.0 / max(1.0, self.cps)))))
+            interval = ms / 1000.0
+
+            # Always route strictly to Roblox (SendInput when focused, PostMessageW when backgrounded)
+            inp = (self.input_type or f"mouse_{self.button}").lower()
+            if inp.startswith("mouse_"):
+                btn = inp.split("_", 1)[1]
+                hold = 0.0 if ms <= 5.0 else 0.004
+                sent = win32_input.send_mouse_click_roblox(btn, hold_sec=hold)
             else:
-                self._stop.wait(0.15)
+                hold = 0.001 if ms <= 10.0 else 0.015
+                sent = win32_input.tap_key_roblox(inp, hold_sec=hold)
+
+            if sent:
+                self._precise_wait(interval)
+            else:
+                self._stop.wait(0.25)
 
 
 class AntiAfkEngine:
-    """Sends subtle periodic input to prevent Roblox's 20-minute idle disconnect."""
+    """Keeps Roblox active (move+click or recorded macro) using Roblox-only background input."""
 
-    def __init__(self, on_state_changed: Callable[[bool], None] | None = None) -> None:
+    def __init__(
+        self,
+        on_state_changed: Callable[[bool], None] | None = None,
+        get_macro: Callable[[str], MacroData | None] | None = None,
+    ) -> None:
         self._on_state_changed = on_state_changed
-        self.interval_sec: int = 180
-        self.action: str = "jump"  # "jump" or "nudge"
+        self._get_macro = get_macro
+        self.interval_sec: int = 120
+        self.action: str = "move_click"  # "move_click", "macro", or "jump"
+        self.macro_name: str = ""
         self.roblox_only: bool = True
         self._active = False
         self._stop = threading.Event()
@@ -371,15 +408,67 @@ class AntiAfkEngine:
             self.start()
         return self._active
 
+    def _run_macro_once(self, macro: MacroData) -> None:
+        speed = max(0.1, min(10.0, float(macro.speed or 1.0)))
+        held_keys: set[str] = set()
+        held_btns: set[str] = set()
+        try:
+            for ev in macro.events:
+                if self._stop.is_set():
+                    break
+                delay = float(ev.get("delay", 0.0)) / speed
+                if delay > 0 and self._stop.wait(delay):
+                    break
+                kind = ev.get("kind", "")
+                key = str(ev.get("key", ""))
+                x = int(ev.get("x", 0))
+                y = int(ev.get("y", 0))
+                if kind == "key_down":
+                    if win32_input.send_key_down_roblox(key):
+                        held_keys.add(key)
+                elif kind == "key_up":
+                    win32_input.send_key_up_roblox(key)
+                    held_keys.discard(key)
+                elif kind == "mouse_down":
+                    win32_input.send_mouse_down_roblox(key or "left", x if (x or y) else None, y if (x or y) else None)
+                    held_btns.add(key or "left")
+                elif kind == "mouse_up":
+                    win32_input.send_mouse_up_roblox(key or "left", x if (x or y) else None, y if (x or y) else None)
+                    held_btns.discard(key or "left")
+        finally:
+            for k in list(held_keys):
+                win32_input.send_key_up_roblox(k)
+            for b in list(held_btns):
+                win32_input.send_mouse_up_roblox(b)
+
     def _perform_pulse(self) -> None:
-        if self.roblox_only and not win32_input.is_roblox_foreground():
+        if self.action == "macro" and self._get_macro and self.macro_name:
+            macro = self._get_macro(self.macro_name)
+            if macro and macro.events:
+                self._run_macro_once(macro)
+                return
+
+        if self.action == "move_click":
+            dirs = random.sample(["w", "a", "s", "d"], k=random.choice([1, 2]))
+            for d in dirs:
+                if self._stop.is_set():
+                    return
+                win32_input.send_key_down_roblox(d)
+                self._stop.wait(random.uniform(0.25, 0.50))
+                win32_input.send_key_up_roblox(d)
+                self._stop.wait(0.05)
+            if random.random() < 0.5:
+                win32_input.tap_key_roblox("space", 0.05)
+                self._stop.wait(0.05)
+            win32_input.send_mouse_click_roblox("left")
             return
+
         if self.action == "nudge":
-            win32_input.tap_key("w", 0.08)
-            time.sleep(0.06)
-            win32_input.tap_key("s", 0.08)
+            win32_input.tap_key_roblox("w", 0.08)
+            self._stop.wait(0.06)
+            win32_input.tap_key_roblox("s", 0.08)
         else:
-            win32_input.tap_key("space", 0.06)
+            win32_input.tap_key_roblox("space", 0.06)
 
     def _loop(self) -> None:
         while not self._stop.is_set():

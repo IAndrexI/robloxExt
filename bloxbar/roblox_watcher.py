@@ -20,6 +20,11 @@ LOADTIME_RE = re.compile(
     r"placeid:(\d+).*?universeid:(\d+)",
     re.IGNORECASE,
 )
+# Matches returning to the Roblox home app / disconnecting from a game
+LEAVE_GAME_RE = re.compile(
+    r"(returnToLuaApp|returning from game|Client:Disconnect|ShutdownClient|leaveGame|NetworkClient:Remove)",
+    re.IGNORECASE,
+)
 
 
 @dataclass
@@ -37,14 +42,22 @@ class RobloxGameInfo:
         return self.universe_id or self.place_id or self.name.lower()
 
 
-def parse_join_from_lines(lines: list[str]) -> tuple[str | None, str | None, str]:
-    """Extract the most recent (place_id, universe_id, job_id) from log lines."""
+def parse_session_from_lines(lines: list[str]) -> tuple[str, str | None, str | None, str]:
+    """Parse chronological join/leave events. Returns (state, place_id, universe_id, job_id)."""
+    state = "none"
     place_id: str | None = None
     universe_id: str | None = None
     job_id = ""
     for line in lines:
+        if LEAVE_GAME_RE.search(line):
+            state = "left"
+            place_id = None
+            universe_id = None
+            job_id = ""
+            continue
         m_join = JOIN_PLACE_RE.search(line)
         if m_join:
+            state = "joined"
             job_id = m_join.group(1)
             new_place = m_join.group(2)
             if new_place != place_id:
@@ -52,8 +65,15 @@ def parse_join_from_lines(lines: list[str]) -> tuple[str | None, str | None, str
             place_id = new_place
         m_load = LOADTIME_RE.search(line)
         if m_load:
+            state = "joined"
             place_id = m_load.group(1)
             universe_id = m_load.group(2)
+    return state, place_id, universe_id, job_id
+
+
+def parse_join_from_lines(lines: list[str]) -> tuple[str | None, str | None, str]:
+    """Extract the most recent (place_id, universe_id, job_id) from log lines."""
+    _state, place_id, universe_id, job_id = parse_session_from_lines(lines)
     return place_id, universe_id, job_id
 
 
@@ -112,10 +132,12 @@ class RobloxLogWatcher:
     def __init__(
         self,
         on_game_joined: Callable[[RobloxGameInfo], None],
+        on_game_left: Callable[[], None] | None = None,
         logs_dir: Path | None = None,
         poll_interval: float = 1.5,
     ) -> None:
         self._on_game_joined = on_game_joined
+        self._on_game_left = on_game_left
         default_dir = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "logs"
         self.logs_dir = logs_dir or default_dir
         self.poll_interval = poll_interval
@@ -186,8 +208,18 @@ class RobloxLogWatcher:
                     self._file_offset = 0
                 lines = self._read_chunk(latest, initial=switched)
                 if lines:
-                    place_id, universe_id, job_id = parse_join_from_lines(lines)
-                    if place_id and (
+                    state, place_id, universe_id, job_id = parse_session_from_lines(lines)
+                    if state == "left":
+                        if self._last_place_id is not None or self.current_game is not None:
+                            self._last_place_id = None
+                            self._last_universe_id = None
+                            self.current_game = None
+                            if self._on_game_left:
+                                try:
+                                    self._on_game_left()
+                                except Exception:
+                                    pass
+                    elif state == "joined" and place_id and (
                         place_id != self._last_place_id
                         or (universe_id and universe_id != self._last_universe_id)
                     ):

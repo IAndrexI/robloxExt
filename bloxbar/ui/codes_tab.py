@@ -5,7 +5,10 @@ from __future__ import annotations
 import threading
 import webbrowser
 
-from PySide6.QtCore import Qt, QTimer, Signal
+from pathlib import Path
+
+from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -22,6 +25,9 @@ from ..code_autofill import CodeAutoFiller
 from ..code_finder import CodeFinder, CodeSearchResult, GameCode
 from ..config import ConfigStore
 from ..roblox_watcher import RobloxGameInfo
+
+
+_CHECK_ICON_PATH = str(Path(__file__).resolve().parent / "check.svg")
 
 
 class CodeCard(QFrame):
@@ -52,7 +58,8 @@ class CodeCard(QFrame):
         self.used_btn.setObjectName("UsedToggleBtn")
         self.used_btn.setCheckable(True)
         self.used_btn.setChecked(used)
-        self.used_btn.setFixedHeight(24)
+        self.used_btn.setFixedSize(84, 24)
+        self.used_btn.setIconSize(QSize(12, 12))
         self.used_btn.setToolTip("Click to manually mark/unmark this code as Used")
         self.used_btn.clicked.connect(self._handle_used_click)
         top_row.addWidget(self.used_btn)
@@ -111,7 +118,12 @@ class CodeCard(QFrame):
         self._used = bool(used)
         self.used_btn.blockSignals(True)
         self.used_btn.setChecked(self._used)
-        self.used_btn.setText("[x] Used" if self._used else "[ ] Unused")
+        if self._used:
+            self.used_btn.setIcon(QIcon(_CHECK_ICON_PATH))
+            self.used_btn.setText("Used")
+        else:
+            self.used_btn.setIcon(QIcon())
+            self.used_btn.setText("Mark Used")
         self.used_btn.blockSignals(False)
 
         self.setProperty("used", self._used)
@@ -238,6 +250,23 @@ class CodesTab(QWidget):
         self.search_input.setText(game.name)
         if auto_search:
             self.start_search(game.name, game.description, force_refresh=False)
+
+    def clear_game(self) -> None:
+        """Reset Codes tab when the player leaves a Roblox game."""
+        self._current_game = None
+        self._current_game_key = ""
+        self._searching = False
+        self.search_btn.setEnabled(True)
+        self.refresh_btn.setEnabled(True)
+        if self.autofiller.is_watching:
+            self.autofiller.stop_watch()
+            self._on_watch_stopped()
+        self.search_input.clear()
+        self._clear_cards()
+        self.scroll.hide()
+        self.sources_lbl.setText("")
+        self.status_lbl.setText("Waiting for Roblox game... Join any game or search above.")
+        self.codes_count_changed.emit(0)
 
     def _on_manual_search(self) -> None:
         q = self.search_input.text().strip()

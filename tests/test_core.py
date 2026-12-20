@@ -237,6 +237,36 @@ class TestProcessLifecycleAndAI(unittest.TestCase):
         res3 = filler.detect_code_ui_in_image(img3)
         self.assertIsNone(res3)
 
+    def test_leave_game_resets_session(self) -> None:
+        from bloxbar.roblox_watcher import parse_session_from_lines
+
+        lines = [
+            "! Joining game 'abc' place 12345 at 1.2.3.4",
+            "Report game_join_loadtime: placeid:12345, universeid:67890",
+            "[FLog::SingleSurfaceApp] returnToLuaAppInternal: ... App has been initialized, returning from game.",
+        ]
+        state, pid, uid, _job = parse_session_from_lines(lines)
+        self.assertEqual(state, "left")
+        self.assertIsNone(pid)
+        self.assertIsNone(uid)
+
+    def test_autoclicker_1ms_and_keyboard_and_antiafk_modes(self) -> None:
+        from bloxbar.macro_engine import AntiAfkEngine, AutoClicker
+        from bloxbar.config import MacroData
+
+        ac = AutoClicker()
+        ac.interval_ms = 1.0
+        ac.input_type = "space"
+        self.assertEqual(ac.interval_ms, 1.0)
+        self.assertEqual(ac.input_type, "space")
+
+        afk = AntiAfkEngine(get_macro=lambda n: MacroData(name=n, events=[]))
+        afk.action = "move_click"
+        self.assertEqual(afk.action, "move_click")
+        afk.action = "macro"
+        afk.macro_name = "Test"
+        self.assertEqual(afk.macro_name, "Test")
+
 
 if __name__ == "__main__":
     unittest.main()

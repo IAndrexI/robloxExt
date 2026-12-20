@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal
+from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QCursor, QFontMetrics, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
@@ -56,6 +57,7 @@ class ProtuBloxOverlay(QWidget):
     """Expandable top-bar HUD tightly attached to the Roblox Player client."""
 
     _sig_game_joined = Signal(object)
+    _sig_game_left = Signal()
     _sig_toggle_overlay = Signal()
     _sig_emergency_stop = Signal()
     _sig_autoclick_state = Signal(bool)
@@ -96,15 +98,19 @@ class ProtuBloxOverlay(QWidget):
         self.autoclicker = AutoClicker(
             on_state_changed=lambda active: self._sig_autoclick_state.emit(active)
         )
+        self.autoclicker.interval_ms = self.store.settings.autoclick_interval_ms
+        self.autoclicker.input_type = self.store.settings.autoclick_input_type
         self.autoclicker.cps = self.store.settings.autoclick_cps
         self.autoclicker.button = self.store.settings.autoclick_button
         self.autoclicker.roblox_only = self.store.settings.autoclick_roblox_only
 
         self.antiafk = AntiAfkEngine(
-            on_state_changed=lambda active: self._sig_antiafk_state.emit(active)
+            on_state_changed=lambda active: self._sig_antiafk_state.emit(active),
+            get_macro=lambda name: self.store.macros.get(name),
         )
         self.antiafk.interval_sec = self.store.settings.antiafk_interval_sec
         self.antiafk.action = self.store.settings.antiafk_action
+        self.antiafk.macro_name = self.store.settings.antiafk_macro_name
         self.antiafk.roblox_only = self.store.settings.antiafk_roblox_only
 
         self.keybind_engine = KeybindEngine(
@@ -117,11 +123,13 @@ class ProtuBloxOverlay(QWidget):
         )
 
         self.watcher = RobloxLogWatcher(
-            on_game_joined=lambda info: self._sig_game_joined.emit(info)
+            on_game_joined=lambda info: self._sig_game_joined.emit(info),
+            on_game_left=lambda: self._sig_game_left.emit(),
         )
         self.ai_recorder = GameplayRecorder(
             on_progress=lambda frames, elapsed: self.ai_tab.handle_rec_progress(frames, elapsed),
             on_finished=lambda stem, analysis: self.ai_tab.handle_rec_finished(stem, analysis),
+            on_observation=lambda text: self.ai_tab.handle_rec_observation(text),
         )
         self.ai_agent = GameplayAIAgent(
             on_status=lambda msg: self.ai_tab.handle_agent_status(msg),
@@ -130,6 +138,7 @@ class ProtuBloxOverlay(QWidget):
 
         # Thread-safe signal bridges
         self._sig_game_joined.connect(self._handle_game_joined)
+        self._sig_game_left.connect(self._handle_game_left)
         self._sig_toggle_overlay.connect(self.toggle_expanded)
         self._sig_emergency_stop.connect(self.emergency_stop_all)
         self._sig_autoclick_state.connect(self._handle_autoclick_state)
@@ -239,13 +248,6 @@ class ProtuBloxOverlay(QWidget):
 
         bar_lay.addStretch(1)
 
-        self.quick_ac_btn = QPushButton("Click")
-        self.quick_ac_btn.setObjectName("IconBtn")
-        self.quick_ac_btn.setFixedHeight(20)
-        self.quick_ac_btn.setToolTip("Toggle Auto-Clicker (F6)")
-        self.quick_ac_btn.clicked.connect(lambda: self.autoclicker.toggle())
-        bar_lay.addWidget(self.quick_ac_btn)
-
         self.quick_afk_btn = QPushButton("AFK")
         self.quick_afk_btn.setObjectName("IconBtn")
         self.quick_afk_btn.setFixedHeight(20)
@@ -253,14 +255,17 @@ class ProtuBloxOverlay(QWidget):
         self.quick_afk_btn.clicked.connect(lambda: self.antiafk.toggle())
         bar_lay.addWidget(self.quick_afk_btn)
 
-        self.quick_macro_btn = QPushButton("Macro")
+        self.quick_macro_btn = QPushButton("Macros")
         self.quick_macro_btn.setObjectName("IconBtn")
         self.quick_macro_btn.setFixedHeight(20)
-        self.quick_macro_btn.setToolTip("Open Macros tab")
+        self.quick_macro_btn.setToolTip("Open Macros & Auto-Clicker/Keyer tab")
         self.quick_macro_btn.clicked.connect(lambda: self.open_tab(1))
         bar_lay.addWidget(self.quick_macro_btn)
 
-        self.quick_ai_btn = QPushButton("AI")
+        ai_icon = QIcon(str(Path(__file__).resolve().parent / "ai_logo.svg"))
+        self.quick_ai_btn = QPushButton("")
+        self.quick_ai_btn.setIcon(ai_icon)
+        self.quick_ai_btn.setIconSize(QSize(14, 14))
         self.quick_ai_btn.setObjectName("IconBtn")
         self.quick_ai_btn.setFixedHeight(20)
         self.quick_ai_btn.setToolTip("Open AI Agent tab")
@@ -291,15 +296,16 @@ class ProtuBloxOverlay(QWidget):
 
         self.tabs = QTabWidget()
         self.codes_tab = CodesTab(self.store, self.code_finder, self.code_autofiller)
-        self.macros_tab = MacrosTab(self.store, self.macro_engine)
+        self.macros_tab = MacrosTab(self.store, self.macro_engine, self.autoclicker, self.keybind_engine)
         self.keybinds_tab = KeybindsTab(self.store, self.keybind_engine)
         self.ai_tab = AIAgentTab(self.store, self.ai_recorder, self.ai_agent)
         self.tools_tab = ToolsTab(
-            self.store, self.autoclicker, self.antiafk, self.keybind_engine
+            self.store, self.antiafk, self.keybind_engine
         )
 
         self.codes_tab.codes_count_changed.connect(self._update_codes_badge)
         self.macros_tab.macros_updated.connect(self.keybinds_tab.refresh_macros_dropdown)
+        self.macros_tab.macros_updated.connect(self.tools_tab.refresh_macros_dropdown)
         self.keybinds_tab.binds_count_changed.connect(self._update_binds_count)
         self.ai_tab.ai_activity_changed.connect(self._handle_ai_activity)
         self.tools_tab.settings_changed.connect(self._apply_settings)
@@ -308,7 +314,8 @@ class ProtuBloxOverlay(QWidget):
         self.tabs.addTab(self.codes_tab, "Codes")
         self.tabs.addTab(self.macros_tab, "Macros")
         self.tabs.addTab(self.keybinds_tab, "Keybinds")
-        self.tabs.addTab(self.ai_tab, "AI Agent")
+        self.tabs.addTab(self.ai_tab, ai_icon, "")
+        self.tabs.setTabToolTip(3, "AI Agent")
         self.tabs.addTab(self.tools_tab, "Settings")
 
         drawer_lay.addWidget(self.tabs)
@@ -522,6 +529,15 @@ class ProtuBloxOverlay(QWidget):
         self.codes_tab.set_game(info, auto_search=self.store.settings.auto_search_codes)
         self.ai_tab.set_current_game_name(info.name)
 
+    def _handle_game_left(self) -> None:
+        self.game_badge.setText("Waiting for game...")
+        self.game_badge.setToolTip("")
+        self.codes_pill_btn.setText("Codes")
+        self._codes_count = 0
+        self.codes_tab.clear_game()
+        self.ai_tab.set_current_game_name("Roblox Game")
+        self._update_window_size()
+
     def _update_codes_badge(self, count: int) -> None:
         self._codes_count = count
         self.codes_pill_btn.setText(f"Codes ({count})" if count else "No Codes")
@@ -537,10 +553,20 @@ class ProtuBloxOverlay(QWidget):
         btn.style().unpolish(btn)
         btn.style().polish(btn)
 
+    def _refresh_macro_pill_state(self) -> None:
+        if self.macro_engine.is_recording:
+            self.quick_macro_btn.setText("REC")
+            self._set_btn_state(self.quick_macro_btn, warn=True)
+        elif self.macro_engine.is_playing or self.autoclicker.active:
+            self.quick_macro_btn.setText("Macros ON")
+            self._set_btn_state(self.quick_macro_btn, active=True)
+        else:
+            self.quick_macro_btn.setText("Macros")
+            self._set_btn_state(self.quick_macro_btn)
+
     def _handle_autoclick_state(self, active: bool) -> None:
-        self.quick_ac_btn.setText("Click ON" if active else "Click")
-        self._set_btn_state(self.quick_ac_btn, active=active)
-        self.tools_tab.on_autoclick_changed(active)
+        self.macros_tab.on_autoclick_changed(active)
+        self._refresh_macro_pill_state()
 
     def _handle_antiafk_state(self, active: bool) -> None:
         self.quick_afk_btn.setText("AFK ON" if active else "AFK")
@@ -549,28 +575,20 @@ class ProtuBloxOverlay(QWidget):
 
     def _handle_macro_state(self, status: str) -> None:
         self.macros_tab.on_engine_state(status)
-        if status == "recording":
-            self.quick_macro_btn.setText("REC")
-            self._set_btn_state(self.quick_macro_btn, warn=True)
-        elif status.startswith("playing:"):
-            self.quick_macro_btn.setText("Macro ON")
-            self._set_btn_state(self.quick_macro_btn, active=True)
-        else:
-            self.quick_macro_btn.setText("Macro")
-            self._set_btn_state(self.quick_macro_btn)
+        self._refresh_macro_pill_state()
 
     def _handle_ai_activity(self, state: str) -> None:
         if state == "watching":
-            self.quick_ai_btn.setText("AI REC")
+            self.quick_ai_btn.setText("REC")
             self._set_btn_state(self.quick_ai_btn, warn=True)
         elif state == "running":
-            self.quick_ai_btn.setText("AI ON")
+            self.quick_ai_btn.setText("ON")
             self._set_btn_state(self.quick_ai_btn, active=True)
         elif state == "training":
-            self.quick_ai_btn.setText("AI GPU")
+            self.quick_ai_btn.setText("GPU")
             self._set_btn_state(self.quick_ai_btn, active=True)
         else:
-            self.quick_ai_btn.setText("AI")
+            self.quick_ai_btn.setText("")
             self._set_btn_state(self.quick_ai_btn)
 
     def _check_roblox_lifecycle(self) -> None:

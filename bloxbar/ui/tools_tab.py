@@ -19,40 +19,33 @@ from PySide6.QtWidgets import (
 
 from ..config import ConfigStore
 from ..keybind_engine import KeybindEngine
-from ..macro_engine import AntiAfkEngine, AutoClicker
+from ..macro_engine import AntiAfkEngine
 from .. import process_lifecycle
 from .keybinds_tab import format_key_label
 
 
 class ToolsTab(QWidget):
-    """Controls for Auto-Clicker, Anti-AFK, overlay docking, and global hotkeys."""
+    """Controls for Anti-AFK (move/click or macro), overlay attachment, and global hotkeys."""
 
     settings_changed = Signal()
-    _autoclick_ui_sig = Signal(bool)
     _antiafk_ui_sig = Signal(bool)
     _captured_hotkey = Signal(str, str)
 
     def __init__(
         self,
         store: ConfigStore,
-        autoclicker: AutoClicker,
         antiafk: AntiAfkEngine,
         keybind_engine: KeybindEngine,
     ) -> None:
         super().__init__()
         self.store = store
-        self.autoclicker = autoclicker
         self.antiafk = antiafk
         self.keybind_engine = keybind_engine
 
-        self._autoclick_ui_sig.connect(self._update_autoclick_btn)
         self._antiafk_ui_sig.connect(self._update_antiafk_btn)
         self._captured_hotkey.connect(self._apply_captured_hotkey)
 
         self._build_ui()
-
-    def on_autoclick_changed(self, active: bool) -> None:
-        self._autoclick_ui_sig.emit(active)
 
     def on_antiafk_changed(self, active: bool) -> None:
         self._antiafk_ui_sig.emit(active)
@@ -72,57 +65,7 @@ class ToolsTab(QWidget):
 
         s = self.store.settings
 
-        # --- Auto-Clicker Card ---
-        ac_card = QFrame()
-        ac_card.setObjectName("Card")
-        ac_lay = QVBoxLayout(ac_card)
-        ac_lay.setContentsMargins(10, 8, 10, 8)
-        ac_lay.setSpacing(6)
-
-        ac_hdr = QHBoxLayout()
-        t1 = QLabel("Auto-Clicker")
-        t1.setObjectName("SectionTitle")
-        ac_hdr.addWidget(t1)
-        ac_hdr.addStretch(1)
-        self.ac_toggle_btn = QPushButton("OFF")
-        self.ac_toggle_btn.setFixedWidth(74)
-        self.ac_toggle_btn.clicked.connect(lambda: self.autoclicker.toggle())
-        ac_hdr.addWidget(self.ac_toggle_btn)
-        ac_lay.addLayout(ac_hdr)
-
-        cps_row = QHBoxLayout()
-        self.cps_lbl = QLabel(f"Speed: {int(s.autoclick_cps)} CPS")
-        cps_row.addWidget(self.cps_lbl)
-        self.cps_slider = QSlider(Qt.Orientation.Horizontal)
-        self.cps_slider.setRange(1, 40)
-        self.cps_slider.setValue(int(s.autoclick_cps))
-        self.cps_slider.valueChanged.connect(self._on_cps_changed)
-        cps_row.addWidget(self.cps_slider, 1)
-        ac_lay.addLayout(cps_row)
-
-        ac_opts = QHBoxLayout()
-        ac_opts.addWidget(QLabel("Button:"))
-        self.ac_btn_combo = QComboBox()
-        self.ac_btn_combo.addItem("Left", "left")
-        self.ac_btn_combo.addItem("Right", "right")
-        self.ac_btn_combo.setCurrentIndex(0 if s.autoclick_button == "left" else 1)
-        self.ac_btn_combo.currentIndexChanged.connect(self._on_ac_opts_changed)
-        ac_opts.addWidget(self.ac_btn_combo)
-
-        ac_opts.addWidget(QLabel("Hotkey:"))
-        self.ac_hotkey_btn = QPushButton(format_key_label(s.autoclick_hotkey))
-        self.ac_hotkey_btn.clicked.connect(lambda: self._capture_hotkey("autoclick_hotkey", self.ac_hotkey_btn))
-        ac_opts.addWidget(self.ac_hotkey_btn)
-
-        self.ac_roblox_chk = QCheckBox("Roblox only")
-        self.ac_roblox_chk.setChecked(s.autoclick_roblox_only)
-        self.ac_roblox_chk.toggled.connect(self._on_ac_opts_changed)
-        ac_opts.addWidget(self.ac_roblox_chk)
-        ac_lay.addLayout(ac_opts)
-
-        root.addWidget(ac_card)
-
-        # --- Anti-AFK Card ---
+        # --- Anti-AFK Card (Move+Click or Recorded Macro, Roblox-Only) ---
         afk_card = QFrame()
         afk_card.setObjectName("Card")
         afk_lay = QVBoxLayout(afk_card)
@@ -149,19 +92,25 @@ class ToolsTab(QWidget):
         self.afk_interval.valueChanged.connect(self._on_afk_opts_changed)
         afk_opts.addWidget(self.afk_interval)
 
-        afk_opts.addWidget(QLabel("Action:"))
+        afk_opts.addWidget(QLabel("Mode:"))
         self.afk_action_combo = QComboBox()
+        self.afk_action_combo.addItem("Move Around + Click", "move_click")
+        self.afk_action_combo.addItem("Run Recorded Macro", "macro")
         self.afk_action_combo.addItem("Jump (Space)", "jump")
-        self.afk_action_combo.addItem("Micro Nudge (W/S)", "nudge")
-        self.afk_action_combo.setCurrentIndex(0 if s.antiafk_action == "jump" else 1)
+        idx = self.afk_action_combo.findData(s.antiafk_action)
+        self.afk_action_combo.setCurrentIndex(idx if idx >= 0 else 0)
         self.afk_action_combo.currentIndexChanged.connect(self._on_afk_opts_changed)
-        afk_opts.addWidget(self.afk_action_combo)
-
-        self.afk_roblox_chk = QCheckBox("Roblox only")
-        self.afk_roblox_chk.setChecked(s.antiafk_roblox_only)
-        self.afk_roblox_chk.toggled.connect(self._on_afk_opts_changed)
-        afk_opts.addWidget(self.afk_roblox_chk)
+        afk_opts.addWidget(self.afk_action_combo, 1)
         afk_lay.addLayout(afk_opts)
+
+        self.afk_macro_row = QHBoxLayout()
+        self.afk_macro_lbl = QLabel("Macro:")
+        self.afk_macro_row.addWidget(self.afk_macro_lbl)
+        self.afk_macro_combo = QComboBox()
+        self.afk_macro_combo.currentIndexChanged.connect(self._on_afk_opts_changed)
+        self.afk_macro_row.addWidget(self.afk_macro_combo, 1)
+        afk_lay.addLayout(self.afk_macro_row)
+        self.refresh_macros_dropdown()
 
         root.addWidget(afk_card)
 
@@ -181,7 +130,7 @@ class ToolsTab(QWidget):
         self.dock_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.dock_chk)
 
-        self.roblox_only_vis_chk = QCheckBox("Bind to Roblox (hide when minimized or tabbed out)")
+        self.roblox_only_vis_chk = QCheckBox("Hide overlay when Roblox is unfocused")
         self.roblox_only_vis_chk.setChecked(s.only_show_over_roblox)
         self.roblox_only_vis_chk.toggled.connect(self._on_overlay_opts_changed)
         ov_lay.addWidget(self.roblox_only_vis_chk)
@@ -236,31 +185,33 @@ class ToolsTab(QWidget):
         scroll.setWidget(content)
         outer.addWidget(scroll)
 
-        self._update_autoclick_btn(self.autoclicker.active)
         self._update_antiafk_btn(self.antiafk.active)
 
-    def _on_cps_changed(self, val: int) -> None:
-        self.cps_lbl.setText(f"Speed: {val} CPS")
-        self.store.settings.autoclick_cps = float(val)
-        self.autoclicker.cps = float(val)
-        self.store.save()
-
-    def _on_ac_opts_changed(self) -> None:
-        s = self.store.settings
-        s.autoclick_button = self.ac_btn_combo.currentData()
-        s.autoclick_roblox_only = self.ac_roblox_chk.isChecked()
-        self.autoclicker.button = s.autoclick_button
-        self.autoclicker.roblox_only = s.autoclick_roblox_only
-        self.store.save()
+    def refresh_macros_dropdown(self) -> None:
+        self.afk_macro_combo.blockSignals(True)
+        self.afk_macro_combo.clear()
+        for name in self.store.macros.keys():
+            self.afk_macro_combo.addItem(name, name)
+        if self.store.settings.antiafk_macro_name:
+            idx = self.afk_macro_combo.findData(self.store.settings.antiafk_macro_name)
+            if idx >= 0:
+                self.afk_macro_combo.setCurrentIndex(idx)
+        self.afk_macro_combo.blockSignals(False)
+        is_macro = self.afk_action_combo.currentData() == "macro"
+        self.afk_macro_lbl.setVisible(is_macro)
+        self.afk_macro_combo.setVisible(is_macro)
 
     def _on_afk_opts_changed(self) -> None:
         s = self.store.settings
         s.antiafk_interval_sec = int(self.afk_interval.value())
-        s.antiafk_action = self.afk_action_combo.currentData()
-        s.antiafk_roblox_only = self.afk_roblox_chk.isChecked()
+        s.antiafk_action = self.afk_action_combo.currentData() or "move_click"
+        s.antiafk_macro_name = self.afk_macro_combo.currentData() or ""
+        is_macro = s.antiafk_action == "macro"
+        self.afk_macro_lbl.setVisible(is_macro)
+        self.afk_macro_combo.setVisible(is_macro)
         self.antiafk.interval_sec = s.antiafk_interval_sec
         self.antiafk.action = s.antiafk_action
-        self.antiafk.roblox_only = s.antiafk_roblox_only
+        self.antiafk.macro_name = s.antiafk_macro_name
         self.store.save()
 
     def _on_autolaunch_toggled(self, checked: bool) -> None:
@@ -294,19 +245,12 @@ class ToolsTab(QWidget):
         setattr(self.store.settings, field_name, token)
         self.store.save()
         btn_map = {
-            "autoclick_hotkey": self.ac_hotkey_btn,
             "emergency_stop_key": self.stop_hk_btn,
             "toggle_menu_key": self.menu_hk_btn,
         }
         if field_name in btn_map:
             btn_map[field_name].setText(format_key_label(token))
         self.settings_changed.emit()
-
-    def _update_autoclick_btn(self, active: bool) -> None:
-        self.ac_toggle_btn.setText("ON" if active else "OFF")
-        self.ac_toggle_btn.setObjectName("SuccessBtn" if active else "")
-        self.ac_toggle_btn.style().unpolish(self.ac_toggle_btn)
-        self.ac_toggle_btn.style().polish(self.ac_toggle_btn)
 
     def _update_antiafk_btn(self, active: bool) -> None:
         self.afk_toggle_btn.setText("ON" if active else "OFF")

@@ -96,6 +96,25 @@ user32.SendInput.argtypes = (wt.UINT, ctypes.POINTER(INPUT), ctypes.c_int)
 user32.SendInput.restype = wt.UINT
 user32.MapVirtualKeyW.argtypes = (wt.UINT, wt.UINT)
 user32.MapVirtualKeyW.restype = wt.UINT
+user32.PostMessageW.argtypes = (wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
+user32.PostMessageW.restype = wt.BOOL
+user32.ScreenToClient.argtypes = (wt.HWND, ctypes.POINTER(wt.POINT))
+user32.ScreenToClient.restype = wt.BOOL
+user32.GetClientRect.argtypes = (wt.HWND, ctypes.POINTER(wt.RECT))
+user32.GetClientRect.restype = wt.BOOL
+
+# Window messages for background Roblox-only input (never disturbs user's PC/cursor)
+WM_KEYDOWN = 0x0100
+WM_KEYUP = 0x0101
+WM_LBUTTONDOWN = 0x0201
+WM_LBUTTONUP = 0x0202
+WM_RBUTTONDOWN = 0x0204
+WM_RBUTTONUP = 0x0205
+WM_MBUTTONDOWN = 0x0207
+WM_MBUTTONUP = 0x0208
+MK_LBUTTON = 0x0001
+MK_RBUTTON = 0x0002
+MK_MBUTTON = 0x0010
 
 # Virtual-key table for normalized key names
 VK_MAP: dict[str, int] = {
@@ -475,4 +494,137 @@ def focus_roblox_window() -> bool:
     if not win:
         return False
     user32.SetForegroundWindow(win.hwnd)
+    return True
+
+
+def _find_roblox_hwnd_any() -> int:
+    """Locate the Roblox client HWND even when minimized or in the background."""
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    def _cb(hwnd: int, _lparam: int) -> bool:
+        if not hwnd:
+            return True
+        cls = _get_window_class(hwnd)
+        title = _get_window_title(hwnd)
+        if cls == "WINDOWSCLIENT" and "roblox" in title.lower():
+            found.append(hwnd)
+            return False
+        proc = _get_process_name(hwnd)
+        if proc in ("robloxplayerbeta.exe", "windows10universal.exe") and "roblox" in title.lower():
+            found.append(hwnd)
+            return False
+        return True
+
+    user32.EnumWindows(_cb, 0)
+    return found[0] if found else 0
+
+
+def _make_key_lparam(vk: int, key_up_flag: bool) -> int:
+    scan = user32.MapVirtualKeyW(vk, 0) & 0xFF
+    lparam = 1 | (scan << 16)
+    if vk in EXTENDED_VKS:
+        lparam |= 1 << 24
+    if key_up_flag:
+        lparam |= (1 << 30) | (1 << 31)
+    return lparam
+
+
+def _screen_to_roblox_client_lparam(hwnd: int, x: int | None, y: int | None) -> int:
+    if x is not None and y is not None:
+        pt = wt.POINT(int(x), int(y))
+        if user32.ScreenToClient(hwnd, ctypes.byref(pt)):
+            cx = max(0, pt.x)
+            cy = max(0, pt.y)
+            return (cy << 16) | (cx & 0xFFFF)
+    rect = wt.RECT()
+    if user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        cx = max(1, (rect.right - rect.left) // 2)
+        cy = max(1, (rect.bottom - rect.top) // 2)
+        return (cy << 16) | (cx & 0xFFFF)
+    return (300 << 16) | 400
+
+
+def send_key_down_roblox(key: str) -> bool:
+    """Send key-down strictly to Roblox: SendInput if focused, PostMessageW if background."""
+    if is_roblox_foreground():
+        return key_down(key)
+    hwnd = _find_roblox_hwnd_any()
+    if not hwnd:
+        return False
+    vk = VK_MAP.get(normalize_key_name(key))
+    if vk is None:
+        return False
+    return bool(user32.PostMessageW(hwnd, WM_KEYDOWN, vk, _make_key_lparam(vk, False)))
+
+
+def send_key_up_roblox(key: str) -> bool:
+    """Send key-up strictly to Roblox: SendInput if focused, PostMessageW if background."""
+    if is_roblox_foreground():
+        return key_up(key)
+    hwnd = _find_roblox_hwnd_any()
+    if not hwnd:
+        return False
+    vk = VK_MAP.get(normalize_key_name(key))
+    if vk is None:
+        return False
+    return bool(user32.PostMessageW(hwnd, WM_KEYUP, vk, _make_key_lparam(vk, True)))
+
+
+def tap_key_roblox(key: str, hold_sec: float = 0.04) -> bool:
+    if send_key_down_roblox(key):
+        if hold_sec > 0:
+            time.sleep(hold_sec)
+        send_key_up_roblox(key)
+        return True
+    return False
+
+
+def send_mouse_down_roblox(button: str = "left", x: int | None = None, y: int | None = None) -> bool:
+    """Send mouse-down strictly to Roblox without moving user's cursor when backgrounded."""
+    if is_roblox_foreground():
+        mouse_down(button, x, y)
+        return True
+    hwnd = _find_roblox_hwnd_any()
+    if not hwnd:
+        return False
+    btn = button.lower()
+    msg, wparam = {
+        "left": (WM_LBUTTONDOWN, MK_LBUTTON),
+        "right": (WM_RBUTTONDOWN, MK_RBUTTON),
+        "middle": (WM_MBUTTONDOWN, MK_MBUTTON),
+    }.get(btn, (WM_LBUTTONDOWN, MK_LBUTTON))
+    lparam = _screen_to_roblox_client_lparam(hwnd, x, y)
+    return bool(user32.PostMessageW(hwnd, msg, wparam, lparam))
+
+
+def send_mouse_up_roblox(button: str = "left", x: int | None = None, y: int | None = None) -> bool:
+    """Send mouse-up strictly to Roblox without moving user's cursor when backgrounded."""
+    if is_roblox_foreground():
+        mouse_up(button, x, y)
+        return True
+    hwnd = _find_roblox_hwnd_any()
+    if not hwnd:
+        return False
+    btn = button.lower()
+    msg = {
+        "left": WM_LBUTTONUP,
+        "right": WM_RBUTTONUP,
+        "middle": WM_MBUTTONUP,
+    }.get(btn, WM_LBUTTONUP)
+    lparam = _screen_to_roblox_client_lparam(hwnd, x, y)
+    return bool(user32.PostMessageW(hwnd, msg, 0, lparam))
+
+
+def send_mouse_click_roblox(
+    button: str = "left",
+    x: int | None = None,
+    y: int | None = None,
+    hold_sec: float = 0.004,
+) -> bool:
+    if not send_mouse_down_roblox(button, x, y):
+        return False
+    if hold_sec > 0:
+        time.sleep(hold_sec)
+    send_mouse_up_roblox(button, x, y)
     return True

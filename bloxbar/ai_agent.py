@@ -434,10 +434,10 @@ class GameplayAIAgent:
 
     def _release_all_inputs(self) -> None:
         for k in list(self._held_keys):
-            win32_input.key_up(k)
+            win32_input.send_key_up_roblox(k)
         self._held_keys.clear()
         for b in list(self._held_mouse):
-            win32_input.mouse_up(b)
+            win32_input.send_mouse_up_roblox(b)
         self._held_mouse.clear()
 
     def _apply_predicted_actions(
@@ -461,12 +461,12 @@ class GameplayAIAgent:
 
         # Release keys no longer predicted
         for k in list(self._held_keys - desired_keys):
-            win32_input.key_up(k)
+            win32_input.send_key_up_roblox(k)
             self._held_keys.discard(k)
 
-        # Press newly predicted keys
+        # Press newly predicted keys (strictly inside Roblox)
         for k in desired_keys - self._held_keys:
-            if win32_input.key_down(k):
+            if win32_input.send_key_down_roblox(k):
                 self._held_keys.add(k)
 
         # Execute predicted clicks relative to current Roblox window bounds
@@ -476,7 +476,7 @@ class GameplayAIAgent:
                 cx = int(win.left + max(0.02, min(0.98, click_xy[0])) * win.width)
                 cy = int(win.top + max(0.06, min(0.96, click_xy[1])) * win.height)
             for btn in desired_clicks:
-                win32_input.mouse_click(btn, cx, cy)
+                win32_input.send_mouse_click_roblox(btn, cx, cy)
 
         return sorted(desired_keys) + [f"click_{b}" for b in desired_clicks]
 
@@ -631,12 +631,12 @@ class GameplayAIAgent:
 
                 if not roblox_only or win32_input.is_roblox_foreground():
                     for k in valid_keys:
-                        if win32_input.key_down(k):
+                        if win32_input.send_key_down_roblox(k):
                             self._held_keys.add(k)
                     if step.click is not None and win and win.width > 0 and win.height > 0:
                         cx = int(win.left + step.click[0] * win.width)
                         cy = int(win.top + step.click[1] * win.height)
-                        win32_input.mouse_click("left", cx, cy)
+                        win32_input.send_mouse_click_roblox("left", cx, cy)
                     self._stop_event.wait(step.hold_ms / 1000.0)
                     self._release_all_inputs()
 
@@ -758,7 +758,7 @@ class GameplayAIAgent:
                         self._release_all_inputs()
                         recover_key = random.choice(move_keys)
                         self._emit_status(f"Screen stalled — trying recovery nudge ({recover_key.upper()})")
-                        win32_input.tap_key(recover_key, 0.18)
+                        win32_input.tap_key_roblox(recover_key, 0.18)
                         self._stop_event.wait(0.15)
                         continue
 

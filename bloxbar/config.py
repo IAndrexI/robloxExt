@@ -48,28 +48,32 @@ class AppSettings:
     emergency_stop_key: str = "f8"
     toggle_menu_key: str = "f9"
     autoclick_cps: float = 12.0
-    autoclick_button: str = "left"  # "left" or "right"
+    autoclick_interval_ms: float = 80.0  # down to 1.0 ms (1000/sec)
+    autoclick_input_type: str = "mouse_left"  # "mouse_left", "mouse_right", "mouse_middle", or keyboard key e.g. "space", "e"
+    autoclick_button: str = "left"  # legacy alias
     autoclick_hotkey: str = "f6"
     autoclick_roblox_only: bool = True
     antiafk_enabled: bool = False
-    antiafk_interval_sec: int = 180
-    antiafk_action: str = "jump"  # "jump" or "nudge"
+    antiafk_interval_sec: int = 120
+    antiafk_action: str = "move_click"  # "move_click", "macro", or "jump"
+    antiafk_macro_name: str = ""
     antiafk_roblox_only: bool = True
     autotype_press_enter: bool = True
     autotype_delay_ms: int = 35
     overlay_x: int | None = None
     overlay_y: int | None = None
     # Roblox auto-lifecycle & attachment
-    only_show_over_roblox: bool = True
+    only_show_over_roblox: bool = False
     auto_launch_with_roblox: bool = True
     auto_close_with_roblox: bool = True
     # Optional GPU AI Gameplay Agent
     ai_gpu_enabled: bool = False
-    ai_backend: str = "hf_vlm"  # "hf_vlm", "auto", "pytorch_cuda", "ollama_vlm", "cpu_imitation"
+    ai_backend: str = "hf_vlm"  # "hf_vlm", "pytorch_cuda", "ollama_vlm", "cpu_imitation"
     ai_hf_model: str = "Qwen/Qwen3-VL-8B-Instruct"
+    ai_custom_models: list[str] = field(default_factory=list)
     ai_hf_4bit: bool = True
     ai_ollama_model: str = ""
-    ai_capture_fps: int = 4
+    ai_capture_fps: int = 15
     ai_action_threshold: float = 0.45
     ai_roblox_only: bool = True
     ai_goal_prompt: str = ""

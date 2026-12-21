@@ -450,8 +450,6 @@ class ProtuBloxOverlay(QWidget):
             return True
         if self.isActiveWindow() or win32_input.get_foreground_pid() == os.getpid():
             return True
-        if self.isVisible() and self.frameGeometry().contains(QCursor.pos()):
-            return True
         return False
 
     def _sync_dock_position(self, force_default: bool = False) -> None:
